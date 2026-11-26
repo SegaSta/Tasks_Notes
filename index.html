@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="theme-color" content="#6200ee">
+  <title>MD Tasker</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <div class="header-top">
+      <h1>MD Tasker</h1>
+      <button id="btn-folder" class="btn-outline" title="Выбрать папку на телефоне">📁 Папка: Не выбрана</button>
+    </div>
+    
+    <!-- Блок мотивации: выполнено сегодня -->
+    <div class="motivation-card">
+      <div class="motivation-header">
+        <span>🏆 Выполнено сегодня: <strong id="today-count">0</strong></span>
+      </div>
+      <ul id="today-list" class="today-mini-list"></ul>
+    </div>
+
+    <!-- Вкладки -->
+    <nav class="tabs">
+      <button class="tab active" data-tab="active">Активные</button>
+      <button class="tab" data-tab="completed">Архив выполненных</button>
+    </nav>
+  </header>
+
+  <main>
+    <!-- Фильтр по категориям -->
+    <div class="filter-bar">
+      <select id="category-filter">
+        <option value="all">Все категории</option>
+      </select>
+    </div>
+
+    <!-- Список задач -->
+    <div id="tasks-container" class="tasks-list"></div>
+  </main>
+
+  <!-- Кнопка добавления -->
+  <button id="fab-add" class="fab">+</button>
+
+  <!-- Модальное окно создания / редактирования -->
+  <div id="modal" class="modal hidden">
+    <div class="modal-content">
+      <h2 id="modal-title">Новая задача</h2>
+      <form id="task-form">
+        <input type="hidden" id="task-id">
+        
+        <label>Категория (список)</label>
+        <input type="text" id="task-category" list="categories-datalist" placeholder="Например: Работа, Дом" required>
+        <datalist id="categories-datalist"></datalist>
+
+        <label>Текст заметки / задачи (поддерживает Markdown)</label>
+        <textarea id="task-text" rows="4" placeholder="Что нужно сделать..." required></textarea>
+
+        <div class="row">
+          <div class="col">
+            <label>Время уведомления</label>
+            <input type="datetime-local" id="task-time" required>
+          </div>
+          <div class="col">
+            <label>Длительность (мин)</label>
+            <input type="number" id="task-duration" min="1" value="30" required>
+          </div>
+        </div>
+
+        <div class="modal-actions">
+          <button type="button" id="btn-cancel" class="btn-secondary">Отмена</button>
+          <button type="submit" class="btn-primary">Сохранить в .md</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

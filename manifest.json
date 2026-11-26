@@ -1,0 +1,17 @@
+{
+  "name": "Tasks&Notes",
+  "short_name": "Tasks&Notes",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#121212",
+  "theme_color": "#6200ee",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "./icon_1_512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
