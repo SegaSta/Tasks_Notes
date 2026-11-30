@@ -1,11 +1,11 @@
-let tasks =;
+let tasks = new Array();
 let customCategories = ['Default', 'Личное', 'Покупки', 'Работа'];
 let activeView = 'all';
 let durationMode = 'duration';
 let dirHandle = null;
 let savedDirHandle = null;
 let swRegistration = null;
-let pendingImportTasks =;
+let pendingImportTasks = new Array();
 
 document.addEventListener('DOMContentLoaded', async () => {
   bindEvents();
@@ -33,7 +33,7 @@ function requestNotificationPermission() {
   }
 }
 
-// --- ПРОВЕРКА ПОДКЛЮЧЕНИЯ ПАПКИ ПРИ СТАРТЕ (БЕЗ ЛИШНИХ ЭКРАНОВ ЕСЛИ УЖЕ ПОДКЛЮЧЕНА) ---
+// --- ПРОВЕРКА ПОДКЛЮЧЕНИЯ ПАПКИ ПРИ СТАРТЕ ---
 
 async function initFolderGate() {
   const overlay = document.getElementById('setup-overlay');
@@ -54,14 +54,12 @@ async function initFolderGate() {
   if (savedDirHandle) {
     const perm = await savedDirHandle.queryPermission({ mode: 'readwrite' });
     if (perm === 'granted') {
-      // Папка уже подключена — сразу загружаем задачи и НЕ показываем экран выбора
       dirHandle = savedDirHandle;
       updateFolderUI(dirHandle.name);
       await syncFromFolder();
       overlay.classList.add('hidden');
       return;
     } else {
-      // Папка была выбрана ранее, но Chrome просит 1 тап для возобновления доступа в новой сессии
       document.getElementById('setup-folder-name').textContent = savedDirHandle.name;
       btnReconnect.classList.remove('hidden');
       btnPick.textContent = 'Выбрать другую папку';
@@ -71,7 +69,6 @@ async function initFolderGate() {
     }
   }
 
-  // Папка еще ни разу не выбиралась
   overlay.classList.remove('hidden');
 }
 
@@ -133,7 +130,7 @@ function loadState() {
     if (savedTasks) tasks = JSON.parse(savedTasks);
     if (savedCats) customCategories = JSON.parse(savedCats);
   } catch (e) {
-    tasks =;
+    tasks = new Array();
   }
   if (!customCategories.includes('Default')) customCategories.unshift('Default');
 }
@@ -164,7 +161,7 @@ async function selectFolder() {
 
 async function syncFromFolder() {
   if (!dirHandle) return;
-  const loaded =;
+  const loaded = new Array();
   for await (const entry of dirHandle.values()) {
     if (entry.kind === 'file' && entry.name.endsWith('.md') && entry.name.startsWith('task_')) {
       const file = await entry.getFile();
@@ -222,8 +219,10 @@ ${task.text}
 function parseSingleMarkdown(mdText, fileName = '') {
   const match = mdText.match(/^---\n([\s\S]*?)\n---\n\n?([\s\S]*)$/);
   if (!match) return null;
+  const rawMeta = match.at(1) || '';
+  const rawBody = match.at(2) || '';
   const meta = {};
-  match.split('\n').forEach(line => {
+  rawMeta.split('\n').forEach(line => {
     const idx = line.indexOf(':');
     if (idx > -1) {
       const k = line.slice(0, idx).trim();
@@ -241,7 +240,7 @@ function parseSingleMarkdown(mdText, fileName = '') {
     completedAt: meta.completedAt === 'null' || !meta.completedAt ? null : meta.completedAt,
     notified: meta.notified === 'true',
     overdueNotified: meta.overdueNotified === 'true',
-    text: match.trim()
+    text: rawBody.trim()
   };
 }
 
@@ -264,7 +263,7 @@ function exportBackup() {
 }
 
 function handleImportFile(e) {
-  const file = e.target.files;
+  const file = e.target.files.item(0);
   if (!file) return;
   const reader = new FileReader();
   reader.onload = (ev) => {
@@ -319,7 +318,6 @@ function startTicker() {
     tasks.forEach(task => {
       if (task.completed) return;
 
-      // 1. Уведомление о начале задачи
       if (task.notifyAt && !task.notified && now >= new Date(task.notifyAt)) {
         task.notified = true;
         sendNotification(task, false);
@@ -327,7 +325,6 @@ function startTicker() {
         needRender = true;
       }
 
-      // 2. Проверка просрочки и отправка уведомления при просрочке
       const isOverdueNow = task.endAt ? now > new Date(task.endAt) : false;
       if (isOverdueNow && !task.overdueNotified) {
         task.overdueNotified = true;
@@ -346,10 +343,9 @@ function startTicker() {
   }, 1000);
 }
 
-// Формируем заголовок и текст уведомления без категории и лишних слов
 function buildNotificationPayload(task, isOverdue = false) {
   const lines = task.text.split('\n').map(l => l.trim()).filter(Boolean);
-  const title = lines || 'Задача';
+  const title = lines.at(0) || 'Задача';
   const restText = lines.slice(1).join(' ');
 
   let body = '';
@@ -366,7 +362,6 @@ async function scheduleTriggerNotifications(task) {
   if (!swRegistration || task.completed) return;
   if (!('showTrigger' in Notification.prototype && typeof TimestampTrigger !== 'undefined')) return;
 
-  // Триггер на время старта
   if (task.notifyAt && !task.notified) {
     const tStart = new Date(task.notifyAt).getTime();
     if (tStart > Date.now()) {
@@ -375,14 +370,13 @@ async function scheduleTriggerNotifications(task) {
         await swRegistration.showNotification(title, {
           body,
           tag: `task-start-${task.id}`,
-          vibrate:,
+          vibrate: [200, 100, 200],
           showTrigger: new TimestampTrigger(tStart)
         });
       } catch (e) {}
     }
   }
 
-  // Триггер на время просрочки
   if (task.endAt && !task.overdueNotified) {
     const tEnd = new Date(task.endAt).getTime();
     if (tEnd > Date.now()) {
@@ -391,7 +385,7 @@ async function scheduleTriggerNotifications(task) {
         await swRegistration.showNotification(title, {
           body,
           tag: `task-overdue-${task.id}`,
-          vibrate:,
+          vibrate: [300, 100, 300],
           showTrigger: new TimestampTrigger(tEnd)
         });
       } catch (e) {}
@@ -404,7 +398,7 @@ function sendNotification(task, isOverdue = false) {
   const { title, body } = buildNotificationPayload(task, isOverdue);
   const opts = {
     body,
-    vibrate:,
+    vibrate: [200, 100, 200],
     tag: isOverdue ? `task-overdue-${task.id}` : `task-start-${task.id}`
   };
   if (swRegistration) swRegistration.showNotification(title, opts);
@@ -585,15 +579,15 @@ window.openTaskScreen = function(editId = null) {
     }
 
     if (task.notifyAt) {
-      const [d, t] = task.notifyAt.split('T');
-      document.getElementById('task-date').value = d;
-      document.getElementById('task-time').value = t.slice(0, 5);
+      const parts = task.notifyAt.split('T');
+      document.getElementById('task-date').value = parts.at(0) || '';
+      document.getElementById('task-time').value = (parts.at(1) || '').slice(0, 5);
     }
     if (task.endAt) {
       setDurationMode('deadline');
-      const [ed, et] = task.endAt.split('T');
-      document.getElementById('task-end-date').value = ed;
-      document.getElementById('task-end-time').value = et.slice(0, 5);
+      const endParts = task.endAt.split('T');
+      document.getElementById('task-end-date').value = endParts.at(0) || '';
+      document.getElementById('task-end-time').value = (endParts.at(1) || '').slice(0, 5);
     }
   } else {
     document.getElementById('screen-title').textContent = 'Новая задача';
@@ -613,18 +607,15 @@ function setDurationMode(mode) {
 }
 
 function bindEvents() {
-  // Стартовый экран выбора папки
   document.getElementById('btn-setup-pick').addEventListener('click', selectFolder);
   document.getElementById('btn-setup-reconnect').addEventListener('click', reconnectSavedFolder);
   document.getElementById('btn-setup-fallback').addEventListener('click', () => {
     document.getElementById('setup-overlay').classList.add('hidden');
   });
 
-  // Авторастягивание поля текста
   const textEl = document.getElementById('task-text');
   textEl.addEventListener('input', () => autoResizeTextarea(textEl));
 
-  // Вернуть завершенную задачу в работу
   document.getElementById('btn-reopen-task').addEventListener('click', async () => {
     const id = document.getElementById('task-id').value;
     if (id) {
@@ -633,11 +624,9 @@ function bindEvents() {
     }
   });
 
-  // Меню и шторка
   document.getElementById('btn-menu').addEventListener('click', openDrawer);
   document.getElementById('drawer-overlay').addEventListener('click', closeDrawer);
 
-  // Экран настроек и бэкапа
   document.getElementById('btn-open-settings').addEventListener('click', () => {
     closeDrawer();
     document.getElementById('settings-screen').classList.remove('hidden');
@@ -657,7 +646,6 @@ function bindEvents() {
     });
   });
 
-  // Экран создания задачи
   document.getElementById('fab-add').addEventListener('click', () => openTaskScreen());
   document.getElementById('btn-close-screen').addEventListener('click', () => {
     document.getElementById('task-screen').classList.add('hidden');
@@ -672,7 +660,6 @@ function bindEvents() {
     btn.addEventListener('click', () => setDurationMode(btn.dataset.mode));
   });
 
-  // Добавление категории
   const addCategoryFlow = () => {
     const name = prompt('Введите название новой категории:');
     if (name && name.trim()) {
@@ -686,7 +673,6 @@ function bindEvents() {
   document.getElementById('btn-new-cat').addEventListener('click', addCategoryFlow);
   document.getElementById('btn-inline-add-cat').addEventListener('click', addCategoryFlow);
 
-  // Бэкапы
   document.getElementById('btn-export').addEventListener('click', exportBackup);
   document.getElementById('btn-import').addEventListener('click', () => document.getElementById('import-file-input').click());
   document.getElementById('import-file-input').addEventListener('change', handleImportFile);
@@ -694,7 +680,6 @@ function bindEvents() {
   document.getElementById('btn-import-replace').addEventListener('click', () => applyImport('replace'));
   document.getElementById('btn-import-cancel').addEventListener('click', () => document.getElementById('import-modal').classList.add('hidden'));
 
-  // Сохранение задачи
   document.getElementById('task-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const id = document.getElementById('task-id').value;
