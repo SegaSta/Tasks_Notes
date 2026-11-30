@@ -20,7 +20,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 async function initServiceWorker() {
   if ('serviceWorker' in navigator) {
     try {
-      swRegistration = await navigator.serviceWorker.register('./sw.js');
+      swRegistration = await navigator.serviceWorker.register('./sw.js?v=7');
+      await swRegistration.update();
     } catch (e) {
       console.warn('SW registration failed:', e);
     }
@@ -52,20 +53,24 @@ async function initFolderGate() {
 
   savedDirHandle = await getStoredDirectoryHandle();
   if (savedDirHandle) {
-    const perm = await savedDirHandle.queryPermission({ mode: 'readwrite' });
-    if (perm === 'granted') {
-      dirHandle = savedDirHandle;
-      updateFolderUI(dirHandle.name);
-      await syncFromFolder();
-      overlay.classList.add('hidden');
-      return;
-    } else {
-      document.getElementById('setup-folder-name').textContent = savedDirHandle.name;
-      btnReconnect.classList.remove('hidden');
-      btnPick.textContent = 'Выбрать другую папку';
-      btnPick.className = 'btn-outline-full full-width';
-      overlay.classList.remove('hidden');
-      return;
+    try {
+      const perm = await savedDirHandle.queryPermission({ mode: 'readwrite' });
+      if (perm === 'granted') {
+        dirHandle = savedDirHandle;
+        updateFolderUI(dirHandle.name);
+        await syncFromFolder();
+        overlay.classList.add('hidden');
+        return;
+      } else {
+        document.getElementById('setup-folder-name').textContent = savedDirHandle.name;
+        btnReconnect.classList.remove('hidden');
+        btnPick.textContent = 'Выбрать другую папку';
+        btnPick.className = 'btn-outline-full full-width';
+        overlay.classList.remove('hidden');
+        return;
+      }
+    } catch (e) {
+      console.warn('Handle check error:', e);
     }
   }
 
@@ -370,7 +375,6 @@ async function scheduleTriggerNotifications(task) {
         await swRegistration.showNotification(title, {
           body,
           tag: `task-start-${task.id}`,
-          vibrate: [200, 100, 200],
           showTrigger: new TimestampTrigger(tStart)
         });
       } catch (e) {}
@@ -385,7 +389,6 @@ async function scheduleTriggerNotifications(task) {
         await swRegistration.showNotification(title, {
           body,
           tag: `task-overdue-${task.id}`,
-          vibrate: [300, 100, 300],
           showTrigger: new TimestampTrigger(tEnd)
         });
       } catch (e) {}
@@ -398,7 +401,6 @@ function sendNotification(task, isOverdue = false) {
   const { title, body } = buildNotificationPayload(task, isOverdue);
   const opts = {
     body,
-    vibrate: [200, 100, 200],
     tag: isOverdue ? `task-overdue-${task.id}` : `task-start-${task.id}`
   };
   if (swRegistration) swRegistration.showNotification(title, opts);
