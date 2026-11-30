@@ -1,4 +1,4 @@
-const CACHE_NAME = 'md-tasker-v3';
+const CACHE_NAME = 'md-tasker-v5';
 const ASSETS = [
   './',
   './index.html',
@@ -28,7 +28,7 @@ self.addEventListener('notificationclick', (e) => {
   e.notification.close();
   e.waitUntil(
     clients.matchAll({ type: 'window' }).then((clientList) => {
-      if (clientList.length > 0) return clientList[0].focus();
+      if (clientList.length > 0) return clientList.focus();
       return clients.openWindow('./index.html');
     })
   );

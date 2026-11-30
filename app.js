@@ -1,11 +1,11 @@
-let tasks = [];
+let tasks =;
 let customCategories = ['Default', 'Личное', 'Покупки', 'Работа'];
 let activeView = 'all';
 let durationMode = 'duration';
 let dirHandle = null;
 let savedDirHandle = null;
 let swRegistration = null;
-let pendingImportTasks = [];
+let pendingImportTasks =;
 
 document.addEventListener('DOMContentLoaded', async () => {
   bindEvents();
@@ -13,7 +13,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   renderAll();
   await initServiceWorker();
   requestNotificationPermission();
-  await checkSavedDirectoryHandle();
+  await initFolderGate();
   startTicker();
 });
 
@@ -33,7 +33,47 @@ function requestNotificationPermission() {
   }
 }
 
-// --- INDEXEDDB ДЛЯ ЗАПОМИНАНИЯ ВЫБРАННОЙ ПАПКИ ---
+// --- ПРОВЕРКА ПОДКЛЮЧЕНИЯ ПАПКИ ПРИ СТАРТЕ (БЕЗ ЛИШНИХ ЭКРАНОВ ЕСЛИ УЖЕ ПОДКЛЮЧЕНА) ---
+
+async function initFolderGate() {
+  const overlay = document.getElementById('setup-overlay');
+  const btnReconnect = document.getElementById('btn-setup-reconnect');
+  const btnPick = document.getElementById('btn-setup-pick');
+  const btnFallback = document.getElementById('btn-setup-fallback');
+  const desc = document.getElementById('setup-desc');
+
+  if (!('showDirectoryPicker' in window)) {
+    desc.textContent = 'Ваш браузер не поддерживает прямой доступ к папкам устройства (требуется Google Chrome на Android 11+). Вы можете продолжить с сохранением в память браузера.';
+    btnPick.classList.add('hidden');
+    btnFallback.classList.remove('hidden');
+    overlay.classList.remove('hidden');
+    return;
+  }
+
+  savedDirHandle = await getStoredDirectoryHandle();
+  if (savedDirHandle) {
+    const perm = await savedDirHandle.queryPermission({ mode: 'readwrite' });
+    if (perm === 'granted') {
+      // Папка уже подключена — сразу загружаем задачи и НЕ показываем экран выбора
+      dirHandle = savedDirHandle;
+      updateFolderUI(dirHandle.name);
+      await syncFromFolder();
+      overlay.classList.add('hidden');
+      return;
+    } else {
+      // Папка была выбрана ранее, но Chrome просит 1 тап для возобновления доступа в новой сессии
+      document.getElementById('setup-folder-name').textContent = savedDirHandle.name;
+      btnReconnect.classList.remove('hidden');
+      btnPick.textContent = 'Выбрать другую папку';
+      btnPick.className = 'btn-outline-full full-width';
+      overlay.classList.remove('hidden');
+      return;
+    }
+  }
+
+  // Папка еще ни разу не выбиралась
+  overlay.classList.remove('hidden');
+}
 
 function openHandleDB() {
   return new Promise((resolve, reject) => {
@@ -64,31 +104,15 @@ async function getStoredDirectoryHandle() {
   }
 }
 
-async function checkSavedDirectoryHandle() {
-  if (!('showDirectoryPicker' in window)) return;
-  savedDirHandle = await getStoredDirectoryHandle();
-  if (savedDirHandle) {
-    const perm = await savedDirHandle.queryPermission({ mode: 'readwrite' });
-    if (perm === 'granted') {
-      dirHandle = savedDirHandle;
-      updateFolderUI(dirHandle.name);
-      await syncFromFolder();
-    } else {
-      document.getElementById('reconnect-folder-name').textContent = savedDirHandle.name;
-      document.getElementById('reconnect-bar').classList.remove('hidden');
-    }
-  }
-}
-
 async function reconnectSavedFolder() {
   if (!savedDirHandle) return;
   try {
     const perm = await savedDirHandle.requestPermission({ mode: 'readwrite' });
     if (perm === 'granted') {
       dirHandle = savedDirHandle;
-      document.getElementById('reconnect-bar').classList.add('hidden');
       updateFolderUI(dirHandle.name);
       await syncFromFolder();
+      document.getElementById('setup-overlay').classList.add('hidden');
     }
   } catch (e) {
     console.warn('Не удалось переподключить папку:', e);
@@ -109,7 +133,7 @@ function loadState() {
     if (savedTasks) tasks = JSON.parse(savedTasks);
     if (savedCats) customCategories = JSON.parse(savedCats);
   } catch (e) {
-    tasks = [];
+    tasks =;
   }
   if (!customCategories.includes('Default')) customCategories.unshift('Default');
 }
@@ -121,20 +145,18 @@ function saveState() {
 
 async function selectFolder() {
   if (!('showDirectoryPicker' in window)) {
-    alert('Прямой доступ к папкам поддерживается в Google Chrome на Android 11+. Вы можете использовать единый файл бэкапа ниже.');
+    alert('Прямой доступ к папкам поддерживается в Google Chrome на Android 11+.');
     return;
   }
   try {
     dirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
     await storeDirectoryHandle(dirHandle);
-    document.getElementById('reconnect-bar').classList.add('hidden');
     updateFolderUI(dirHandle.name);
     await syncFromFolder();
-    // Сразу записываем текущие задачи из памяти в выбранную папку
     for (const t of tasks) {
       await writeTaskFile(t);
     }
-    alert(`Папка «${dirHandle.name}» успешно привязана!`);
+    document.getElementById('setup-overlay').classList.add('hidden');
   } catch (e) {
     console.warn('Выбор папки отменен', e);
   }
@@ -142,7 +164,7 @@ async function selectFolder() {
 
 async function syncFromFolder() {
   if (!dirHandle) return;
-  const loaded = [];
+  const loaded =;
   for await (const entry of dirHandle.values()) {
     if (entry.kind === 'file' && entry.name.endsWith('.md') && entry.name.startsWith('task_')) {
       const file = await entry.getFile();
@@ -178,7 +200,7 @@ async function saveTask(task) {
   }
   saveState();
   await writeTaskFile(task);
-  scheduleTriggerNotification(task);
+  scheduleTriggerNotifications(task);
 }
 
 function serializeTaskToMarkdown(task) {
@@ -190,6 +212,7 @@ endAt: ${task.endAt ? `"${task.endAt}"` : 'null'}
 completed: ${task.completed}
 completedAt: ${task.completedAt ? `"${task.completedAt}"` : 'null'}
 notified: ${task.notified}
+overdueNotified: ${Boolean(task.overdueNotified)}
 ---
 
 ${task.text}
@@ -200,7 +223,7 @@ function parseSingleMarkdown(mdText, fileName = '') {
   const match = mdText.match(/^---\n([\s\S]*?)\n---\n\n?([\s\S]*)$/);
   if (!match) return null;
   const meta = {};
-  match[1].split('\n').forEach(line => {
+  match.split('\n').forEach(line => {
     const idx = line.indexOf(':');
     if (idx > -1) {
       const k = line.slice(0, idx).trim();
@@ -217,7 +240,8 @@ function parseSingleMarkdown(mdText, fileName = '') {
     completed: meta.completed === 'true',
     completedAt: meta.completedAt === 'null' || !meta.completedAt ? null : meta.completedAt,
     notified: meta.notified === 'true',
-    text: match[2].trim()
+    overdueNotified: meta.overdueNotified === 'true',
+    text: match.trim()
   };
 }
 
@@ -240,7 +264,7 @@ function exportBackup() {
 }
 
 function handleImportFile(e) {
-  const file = e.target.files[0];
+  const file = e.target.files;
   if (!file) return;
   const reader = new FileReader();
   reader.onload = (ev) => {
@@ -285,7 +309,7 @@ async function applyImport(mode) {
   alert('Задачи успешно импортированы!');
 }
 
-// --- УВЕДОМЛЕНИЯ И ПРОВЕРКА ПРОСРОЧКИ ---
+// --- УВЕДОМЛЕНИЯ (БЕЗ КАТЕГОРИИ И ШАБЛОННОГО ЗАГОЛОВКА + ПРОСРОЧКА) ---
 
 function startTicker() {
   setInterval(() => {
@@ -295,14 +319,23 @@ function startTicker() {
     tasks.forEach(task => {
       if (task.completed) return;
 
+      // 1. Уведомление о начале задачи
       if (task.notifyAt && !task.notified && now >= new Date(task.notifyAt)) {
         task.notified = true;
-        sendNotification(task);
+        sendNotification(task, false);
         saveTask(task);
         needRender = true;
       }
 
+      // 2. Проверка просрочки и отправка уведомления при просрочке
       const isOverdueNow = task.endAt ? now > new Date(task.endAt) : false;
+      if (isOverdueNow && !task.overdueNotified) {
+        task.overdueNotified = true;
+        sendNotification(task, true);
+        saveTask(task);
+        needRender = true;
+      }
+
       if (task._wasOverdue !== isOverdueNow) {
         task._wasOverdue = isOverdueNow;
         needRender = true;
@@ -313,46 +346,70 @@ function startTicker() {
   }, 1000);
 }
 
-// Планирование через Notification Triggers API (если поддерживается браузером)
-async function scheduleTriggerNotification(task) {
-  if (!swRegistration || !task.notifyAt || task.completed) return;
-  const triggerTime = new Date(task.notifyAt).getTime();
-  if (triggerTime <= Date.now()) return;
+// Формируем заголовок и текст уведомления без категории и лишних слов
+function buildNotificationPayload(task, isOverdue = false) {
+  const lines = task.text.split('\n').map(l => l.trim()).filter(Boolean);
+  const title = lines || 'Задача';
+  const restText = lines.slice(1).join(' ');
 
-  if ('showTrigger' in Notification.prototype && typeof TimestampTrigger !== 'undefined') {
-    try {
-      await swRegistration.showNotification(`⏰ [${task.category}] Напоминание`, {
-        body: task.text,
-        tag: `task-${task.id}`,
-        vibrate: [200, 100, 200],
-        showTrigger: new TimestampTrigger(triggerTime)
-      });
-    } catch (e) {
-      console.warn('TimestampTrigger error:', e);
+  let body = '';
+  if (isOverdue) {
+    body = restText ? `🔥 Задача просрочена! ${restText}` : '🔥 Срок выполнения задачи истек!';
+  } else {
+    body = restText || task.text;
+  }
+
+  return { title, body };
+}
+
+async function scheduleTriggerNotifications(task) {
+  if (!swRegistration || task.completed) return;
+  if (!('showTrigger' in Notification.prototype && typeof TimestampTrigger !== 'undefined')) return;
+
+  // Триггер на время старта
+  if (task.notifyAt && !task.notified) {
+    const tStart = new Date(task.notifyAt).getTime();
+    if (tStart > Date.now()) {
+      const { title, body } = buildNotificationPayload(task, false);
+      try {
+        await swRegistration.showNotification(title, {
+          body,
+          tag: `task-start-${task.id}`,
+          vibrate:,
+          showTrigger: new TimestampTrigger(tStart)
+        });
+      } catch (e) {}
+    }
+  }
+
+  // Триггер на время просрочки
+  if (task.endAt && !task.overdueNotified) {
+    const tEnd = new Date(task.endAt).getTime();
+    if (tEnd > Date.now()) {
+      const { title, body } = buildNotificationPayload(task, true);
+      try {
+        await swRegistration.showNotification(title, {
+          body,
+          tag: `task-overdue-${task.id}`,
+          vibrate:,
+          showTrigger: new TimestampTrigger(tEnd)
+        });
+      } catch (e) {}
     }
   }
 }
 
-function sendNotification(task) {
+function sendNotification(task, isOverdue = false) {
   if (Notification.permission !== 'granted') return;
+  const { title, body } = buildNotificationPayload(task, isOverdue);
   const opts = {
-    body: `[${task.category}] ${task.text}`,
-    vibrate: [200, 100, 200],
-    tag: `task-${task.id}`
+    body,
+    vibrate:,
+    tag: isOverdue ? `task-overdue-${task.id}` : `task-start-${task.id}`
   };
-  if (swRegistration) swRegistration.showNotification('⏰ Напоминание о задаче', opts);
-  else new Notification('⏰ Напоминание о задаче', opts);
+  if (swRegistration) swRegistration.showNotification(title, opts);
+  else new Notification(title, opts);
 }
-
-window.addToAndroidCalendar = function(id) {
-  const task = tasks.find(t => t.id === id);
-  if (!task || !task.notifyAt) return;
-  const start = new Date(task.notifyAt);
-  const end = task.endAt ? new Date(task.endAt) : new Date(start.getTime() + 30 * 60000);
-  const fmt = (d) => d.toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
-  const url = `https://google.com{encodeURIComponent(task.text)}&dates=${fmt(start)}/${fmt(end)}&details=${encodeURIComponent('Категория: ' + task.category)}`;
-  window.open(url, '_blank');
-};
 
 // --- РЕНДЕРИНГ ---
 
@@ -394,7 +451,6 @@ function renderDrawer() {
 
   listEl.innerHTML = html;
 
-  // Навешиваем клики на пункты меню
   listEl.querySelectorAll('.drawer-item').forEach(item => {
     item.addEventListener('click', () => {
       activeView = item.getAttribute('data-view');
@@ -464,20 +520,27 @@ function renderTasksList() {
     }
 
     return `
-      <div class="task-card ${statusClass}">
-        <div class="task-top">
-          <span class="badge-cat">${escapeHtml(task.category)}</span>
-          <span class="badge-status">${statusText}</span>
+      <div class="task-card ${statusClass}" onclick="openTaskScreen('${task.id}')">
+        <div class="task-check-wrap" onclick="event.stopPropagation(); toggleTaskComplete('${task.id}')">
+          <button type="button" class="task-checkbox" aria-label="Отметить выполнение">${task.completed ? '✓' : ''}</button>
         </div>
-        <div class="task-body">${escapeHtml(task.text)}</div>
-        <div class="task-actions">
-          ${!task.completed && task.notifyAt ? `<button type="button" class="btn-sm btn-cal" onclick="addToAndroidCalendar('${task.id}')">📅 В календарь</button>` : ''}
-          ${!task.completed ? `<button type="button" class="btn-sm btn-edit" onclick="openTaskScreen('${task.id}')">✏️ Изм.</button>` : ''}
-          ${!task.completed ? `<button type="button" class="btn-sm btn-done" onclick="completeTask('${task.id}')">✓ Готово</button>` : ''}
+        <div class="task-content">
+          <div class="task-top">
+            <span class="badge-cat">${escapeHtml(task.category)}</span>
+            <span class="badge-status">${statusText}</span>
+          </div>
+          <div class="task-body">${escapeHtml(task.text)}</div>
         </div>
       </div>
     `;
   }).join('');
+}
+
+// --- АВТОРАСТЯГИВАНИЕ TEXTAREA ---
+
+function autoResizeTextarea(el) {
+  el.style.height = 'auto';
+  el.style.height = el.scrollHeight + 'px';
 }
 
 // --- НАВИГАЦИЯ И ФОРМА ---
@@ -501,17 +564,25 @@ function populateCategorySelect(selectedCat = 'Default') {
 
 window.openTaskScreen = function(editId = null) {
   const form = document.getElementById('task-form');
+  const textEl = document.getElementById('task-text');
+  const completedBar = document.getElementById('completed-status-bar');
   form.reset();
   document.getElementById('task-id').value = '';
+  completedBar.classList.add('hidden');
   setDurationMode('duration');
 
   if (editId) {
     const task = tasks.find(t => t.id === editId);
     if (!task) return;
-    document.getElementById('screen-title').textContent = 'Редактировать задачу';
+    document.getElementById('screen-title').textContent = task.completed ? 'Завершенная задача' : 'Редактировать задачу';
     document.getElementById('task-id').value = task.id;
-    document.getElementById('task-text').value = task.text;
+    textEl.value = task.text;
     populateCategorySelect(task.category);
+
+    if (task.completed) {
+      completedBar.classList.remove('hidden');
+      document.getElementById('completed-status-text').textContent = `✓ Выполнено ${formatDate(new Date(task.completedAt))}`;
+    }
 
     if (task.notifyAt) {
       const [d, t] = task.notifyAt.split('T');
@@ -531,6 +602,7 @@ window.openTaskScreen = function(editId = null) {
   }
 
   document.getElementById('task-screen').classList.remove('hidden');
+  autoResizeTextarea(textEl);
 };
 
 function setDurationMode(mode) {
@@ -541,10 +613,29 @@ function setDurationMode(mode) {
 }
 
 function bindEvents() {
+  // Стартовый экран выбора папки
+  document.getElementById('btn-setup-pick').addEventListener('click', selectFolder);
+  document.getElementById('btn-setup-reconnect').addEventListener('click', reconnectSavedFolder);
+  document.getElementById('btn-setup-fallback').addEventListener('click', () => {
+    document.getElementById('setup-overlay').classList.add('hidden');
+  });
+
+  // Авторастягивание поля текста
+  const textEl = document.getElementById('task-text');
+  textEl.addEventListener('input', () => autoResizeTextarea(textEl));
+
+  // Вернуть завершенную задачу в работу
+  document.getElementById('btn-reopen-task').addEventListener('click', async () => {
+    const id = document.getElementById('task-id').value;
+    if (id) {
+      await toggleTaskComplete(id, false);
+      document.getElementById('task-screen').classList.add('hidden');
+    }
+  });
+
   // Меню и шторка
   document.getElementById('btn-menu').addEventListener('click', openDrawer);
   document.getElementById('drawer-overlay').addEventListener('click', closeDrawer);
-  document.getElementById('btn-reconnect-folder').addEventListener('click', reconnectSavedFolder);
 
   // Экран настроек и бэкапа
   document.getElementById('btn-open-settings').addEventListener('click', () => {
@@ -559,7 +650,7 @@ function bindEvents() {
   document.getElementById('btn-test-notif').addEventListener('click', () => {
     Notification.requestPermission().then(perm => {
       if (perm === 'granted') {
-        sendNotification({ id: 'test', category: 'Тест', text: 'Уведомления работают!' });
+        sendNotification({ id: 'test', text: 'Купить молоко и хлеб\nНе забыть зайти в аптеку' }, false);
       } else {
         alert('Разрешение на уведомления отклонено в настройках браузера.');
       }
@@ -642,6 +733,7 @@ function bindEvents() {
         task.notifyAt = notifyAt;
         task.endAt = endAt;
         task.notified = notifyAt ? new Date(notifyAt) <= new Date() : false;
+        task.overdueNotified = endAt ? new Date(endAt) <= new Date() : false;
         await saveTask(task);
       }
     } else {
@@ -653,7 +745,8 @@ function bindEvents() {
         endAt,
         completed: false,
         completedAt: null,
-        notified: false
+        notified: false,
+        overdueNotified: false
       };
       tasks.push(newTask);
       await saveTask(newTask);
@@ -664,11 +757,12 @@ function bindEvents() {
   });
 }
 
-window.completeTask = async function(id) {
+window.toggleTaskComplete = async function(id, forceState = null) {
   const task = tasks.find(t => t.id === id);
   if (!task) return;
-  task.completed = true;
-  task.completedAt = new Date().toISOString();
+  const nextState = forceState !== null ? forceState : !task.completed;
+  task.completed = nextState;
+  task.completedAt = nextState ? new Date().toISOString() : null;
   await saveTask(task);
   renderAll();
 };

@@ -9,6 +9,20 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <!-- Стартовый экран выбора папки (показывается только если папка не подключена) -->
+  <div id="setup-overlay" class="setup-overlay hidden">
+    <div class="setup-card">
+      <div class="setup-icon">📁</div>
+      <h2>Хранилище задач</h2>
+      <p id="setup-desc" class="setup-desc">
+        Для работы приложения необходимо выбрать папку на телефоне, в которой будут создаваться и храниться ваши задачи в формате <code>.md</code>.
+      </p>
+      <button type="button" id="btn-setup-pick" class="btn-primary full-width">Создать или выбрать папку</button>
+      <button type="button" id="btn-setup-reconnect" class="btn-success full-width hidden">Подключить папку: <span id="setup-folder-name"></span></button>
+      <button type="button" id="btn-setup-fallback" class="btn-link-muted hidden">Продолжить без папки (браузер не поддерживает)</button>
+    </div>
+  </div>
+
   <!-- Затемнение фона -->
   <div id="drawer-overlay" class="drawer-overlay hidden"></div>
 
@@ -43,19 +57,13 @@
     <ul id="today-list" class="today-mini-list"></ul>
   </details>
 
-  <!-- Баннер быстрого переподключения папки (если она была выбрана ранее) -->
-  <div id="reconnect-bar" class="reconnect-bar hidden">
-    <span>📁 Папка <strong id="reconnect-folder-name"></strong> готова к синхронизации</span>
-    <button type="button" id="btn-reconnect-folder" class="btn-sm btn-done">Подключить</button>
-  </div>
-
   <main>
     <div id="tasks-container" class="tasks-list"></div>
   </main>
 
   <button type="button" id="fab-add" class="fab" aria-label="Добавить задачу">+</button>
 
-  <!-- Полноэкранная страница создания / редактирования задачи -->
+  <!-- Полноэкранная страница создания / редактирования / просмотра задачи -->
   <div id="task-screen" class="fullscreen-page hidden">
     <header class="topbar">
       <button type="button" id="btn-close-screen" class="icon-btn">←</button>
@@ -66,13 +74,19 @@
     <form id="task-form" class="screen-body">
       <input type="hidden" id="task-id">
 
-      <!-- 1. Текст задачи -->
-      <div class="form-group">
-        <label>Что нужно сделать?</label>
-        <textarea id="task-text" rows="5" placeholder="Введите текст задачи или заметки (поддерживается Markdown)..." required></textarea>
+      <!-- Баннер статуса для завершенных задач -->
+      <div id="completed-status-bar" class="completed-banner hidden">
+        <span id="completed-status-text">✓ Задача выполнена</span>
+        <button type="button" id="btn-reopen-task" class="btn-reopen">Вернуть в работу</button>
       </div>
 
-      <!-- 2. Уведомление (необязательно, нативные календарь и круглые часы) -->
+      <!-- 1. Авторастягивающийся текст задачи -->
+      <div class="form-group">
+        <label>Что нужно сделать?</label>
+        <textarea id="task-text" class="auto-grow" rows="3" placeholder="Введите текст задачи или заметки..." required></textarea>
+      </div>
+
+      <!-- 2. Уведомление (необязательно) -->
       <div class="form-group">
         <div class="label-row">
           <label>Уведомление (необязательно)</label>
@@ -108,7 +122,7 @@
         </div>
       </div>
 
-      <!-- 4. Категория в самом конце (выпадающий список, по умолчанию Default) -->
+      <!-- 4. Категория в самом конце -->
       <div class="form-group">
         <label>Список (категория)</label>
         <div class="row align-center">
@@ -117,7 +131,8 @@
         </div>
       </div>
 
-      <button type="submit" class="fab-save" aria-label="Сохранить">✓</button>
+      <!-- 5. Кнопка сохранения сразу под всеми блоками -->
+      <button type="submit" id="btn-save-task" class="btn-primary full-width btn-save-flow">✓ Сохранить задачу</button>
     </form>
   </div>
 
@@ -130,17 +145,15 @@
     </header>
 
     <div class="screen-body">
-      <!-- Блок 1: Хранилище Markdown на телефоне -->
       <div class="settings-card">
         <h3>📁 Хранение в Markdown на телефоне</h3>
         <p class="settings-desc">
-          Выберите папку в памяти смартфона (например, <code>Documents/Tasks</code>). Каждая задача будет автоматически сохраняться как отдельный файл <code>.md</code> и никогда не удалится при очистке браузера.
+          Папка в памяти смартфона, где каждая задача сохраняется как отдельный файл <code>.md</code>.
         </p>
         <div class="settings-status" id="settings-folder-status">Статус: папка не выбрана</div>
-        <button type="button" id="btn-select-folder" class="btn-primary full-width">Выбрать папку на устройстве</button>
+        <button type="button" id="btn-select-folder" class="btn-primary full-width">Сменить папку на устройстве</button>
       </div>
 
-      <!-- Блок 2: Бэкап в единый файл -->
       <div class="settings-card">
         <h3>💾 Резервное копирование (единый файл)</h3>
         <p class="settings-desc">
@@ -153,7 +166,6 @@
         <input type="file" id="import-file-input" accept=".md,.txt,.json" class="hidden">
       </div>
 
-      <!-- Блок 3: Уведомления -->
       <div class="settings-card">
         <h3>🔔 Уведомления Android</h3>
         <p class="settings-desc">

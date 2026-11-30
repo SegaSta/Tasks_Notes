@@ -14,6 +14,33 @@
 body { background: var(--bg); color: var(--text); padding-bottom: 90px; overflow-x: hidden; }
 .hidden { display: none !important; }
 
+/* Стартовый экран выбора папки */
+.setup-overlay {
+  position: fixed;
+  inset: 0;
+  background: var(--bg);
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+.setup-card {
+  background: var(--surface);
+  border: 1px solid var(--surface-light);
+  border-radius: 20px;
+  padding: 28px 22px;
+  max-width: 400px;
+  width: 100%;
+  text-align: center;
+  box-shadow: 0 10px 30px rgba(0,0,0,0.6);
+}
+.setup-icon { font-size: 3.2rem; margin-bottom: 12px; }
+.setup-card h2 { font-size: 1.35rem; margin-bottom: 10px; color: var(--accent); }
+.setup-desc { font-size: 0.9rem; color: var(--text-muted); line-height: 1.45; margin-bottom: 22px; }
+.btn-success { background: var(--success); color: #000; border: none; padding: 14px; border-radius: 12px; font-weight: 700; font-size: 1rem; cursor: pointer; margin-bottom: 10px; }
+.btn-link-muted { background: none; border: none; color: var(--text-muted); font-size: 0.8rem; text-decoration: underline; margin-top: 14px; cursor: pointer; }
+
 /* Верхняя панель */
 .topbar {
   background: var(--surface);
@@ -37,9 +64,6 @@ body { background: var(--bg); color: var(--text); padding-bottom: 90px; overflow
 .today-mini-list { list-style: none; margin-top: 8px; padding-left: 4px; color: var(--text); }
 .today-mini-list li { margin-bottom: 4px; }
 .today-mini-list li::before { content: "✓ "; color: var(--success); }
-
-/* Плашка переподключения папки */
-.reconnect-bar { background: rgba(33, 150, 243, 0.2); border-bottom: 1px solid var(--primary); padding: 10px 16px; display: flex; justify-content: space-between; align-items: center; font-size: 0.82rem; gap: 10px; }
 
 /* Боковая шторка (Drawer) */
 .drawer-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.65); z-index: 40; }
@@ -76,33 +100,78 @@ body { background: var(--bg); color: var(--text); padding-bottom: 90px; overflow
 .drawer-badge { background: var(--primary); color: #fff; font-size: 0.75rem; padding: 2px 9px; border-radius: 12px; font-weight: bold; }
 .drawer-divider { height: 1px; background: rgba(255,255,255,0.08); margin: 10px 16px; }
 
-/* Карточки задач */
+/* Карточки задач с чекбоксом слева и кликом по всей карточке */
 main { padding: 14px; }
-.task-card { background: var(--surface); border-radius: 14px; padding: 14px; margin-bottom: 12px; border-left: 4px solid var(--primary); }
+.task-card {
+  background: var(--surface);
+  border-radius: 14px;
+  padding: 14px;
+  margin-bottom: 12px;
+  border-left: 4px solid var(--primary);
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+.task-card:active { background: var(--surface-light); }
 .task-card.overdue { border-left-color: var(--danger); background: rgba(255, 82, 82, 0.12); }
-.task-card.completed { border-left-color: var(--success); opacity: 0.75; }
+.task-card.completed { border-left-color: var(--success); opacity: 0.78; }
 
-.task-top { display: flex; justify-content: space-between; align-items: center; font-size: 0.75rem; margin-bottom: 8px; gap: 8px; }
-.badge-cat { background: var(--surface-light); padding: 3px 10px; border-radius: 12px; color: var(--accent); font-weight: 600; }
+/* Круглая галочка слева */
+.task-check-wrap { padding-top: 2px; flex-shrink: 0; }
+.task-checkbox {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid var(--accent);
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: transparent;
+  font-size: 0.9rem;
+  font-weight: bold;
+  cursor: pointer;
+}
+.task-card.completed .task-checkbox {
+  background: var(--success);
+  border-color: var(--success);
+  color: #000;
+}
+
+.task-content { flex: 1; min-width: 0; }
+.task-top { display: flex; justify-content: space-between; align-items: center; font-size: 0.75rem; margin-bottom: 6px; gap: 8px; }
+.badge-cat { background: var(--surface-light); padding: 2px 9px; border-radius: 10px; color: var(--accent); font-weight: 600; }
 .badge-status { color: var(--text-muted); text-align: right; }
 .overdue .badge-status { color: var(--danger); font-weight: bold; }
 .completed .badge-status { color: var(--success); }
 
-.task-body { font-size: 1rem; line-height: 1.45; white-space: pre-wrap; margin-bottom: 10px; }
-.task-actions { display: flex; justify-content: flex-end; gap: 8px; border-top: 1px solid rgba(255,255,255,0.06); padding-top: 8px; flex-wrap: wrap; }
-.btn-sm { padding: 6px 12px; border: none; border-radius: 8px; font-size: 0.8rem; cursor: pointer; font-weight: 600; }
-.btn-cal { background: rgba(33, 150, 243, 0.2); color: #64b5f6; }
-.btn-edit { background: var(--surface-light); color: #fff; }
-.btn-done { background: var(--success); color: #000; }
+.task-body { font-size: 1rem; line-height: 1.45; white-space: pre-wrap; word-break: break-word; }
+.task-card.completed .task-body { text-decoration: line-through; color: var(--text-muted); }
 
 /* Полноэкранные страницы */
-.fullscreen-page { position: fixed; inset: 0; background: var(--bg); z-index: 30; overflow-y: auto; padding-bottom: 90px; }
+.fullscreen-page { position: fixed; inset: 0; background: var(--bg); z-index: 30; overflow-y: auto; padding-bottom: 40px; }
 .screen-body { padding: 18px 16px; }
 .form-group { margin-bottom: 20px; }
 .form-group label { display: block; font-size: 0.85rem; color: var(--accent); margin-bottom: 8px; font-weight: 600; }
 .label-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
 .label-row label { margin-bottom: 0; }
 .btn-link { background: none; border: none; color: var(--text-muted); font-size: 0.8rem; text-decoration: underline; cursor: pointer; }
+
+.completed-banner {
+  background: rgba(0, 230, 118, 0.15);
+  border: 1px solid var(--success);
+  color: var(--success);
+  padding: 10px 14px;
+  border-radius: 12px;
+  margin-bottom: 16px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.85rem;
+}
+.btn-reopen { background: var(--success); color: #000; border: none; padding: 6px 10px; border-radius: 8px; font-weight: 700; font-size: 0.78rem; cursor: pointer; }
 
 textarea, select, input[type="number"], .native-picker {
   width: 100%;
@@ -115,6 +184,14 @@ textarea, select, input[type="number"], .native-picker {
   color-scheme: dark;
 }
 
+/* Авторастягивающееся текстовое поле */
+textarea.auto-grow {
+  resize: none;
+  overflow: hidden;
+  min-height: 92px;
+  line-height: 1.45;
+}
+
 .row { display: flex; gap: 10px; }
 .col { flex: 1; }
 .align-center { align-items: center; }
@@ -125,6 +202,9 @@ textarea, select, input[type="number"], .native-picker {
 
 .btn-square { width: 46px; height: 46px; background: var(--surface-light); border: none; color: #fff; font-size: 1.4rem; border-radius: 12px; cursor: pointer; flex-shrink: 0; }
 
+/* Кнопка сохранения в потоке документа */
+.btn-save-flow { margin-top: 8px; margin-bottom: 24px; font-size: 1.05rem; padding: 15px; }
+
 /* Настройки и карточки */
 .settings-card { background: var(--surface); border-radius: 14px; padding: 16px; margin-bottom: 16px; border: 1px solid var(--surface-light); }
 .settings-card h3 { font-size: 1rem; margin-bottom: 8px; color: var(--accent); }
@@ -134,8 +214,8 @@ textarea, select, input[type="number"], .native-picker {
 .full-width { width: 100%; }
 .btn-outline-full { background: transparent; border: 1px solid var(--primary); color: var(--accent); padding: 12px; border-radius: 10px; font-weight: 600; cursor: pointer; }
 
-/* Плавающие кнопки */
-.fab, .fab-save {
+/* Плавающая кнопка + на главном экране */
+.fab {
   position: fixed;
   bottom: 22px; right: 22px;
   width: 58px; height: 58px;
@@ -153,6 +233,6 @@ textarea, select, input[type="number"], .native-picker {
 .modal { position: fixed; inset: 0; background: rgba(0,0,0,0.8); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 60; }
 .modal-content { background: var(--surface); padding: 20px; border-radius: 16px; width: 100%; max-width: 380px; }
 .modal-col-actions { display: flex; flex-direction: column; gap: 10px; }
-.btn-primary { background: var(--primary); color: #fff; border: none; padding: 12px; border-radius: 10px; font-weight: 600; cursor: pointer; }
+.btn-primary { background: var(--primary); color: #fff; border: none; padding: 14px; border-radius: 12px; font-weight: 600; font-size: 1rem; cursor: pointer; }
 .btn-danger { background: var(--danger); color: #fff; border: none; padding: 12px; border-radius: 10px; font-weight: 600; cursor: pointer; }
 .btn-secondary { background: transparent; color: var(--text-muted); border: 1px solid var(--surface-light); padding: 10px; border-radius: 10px; cursor: pointer; }
