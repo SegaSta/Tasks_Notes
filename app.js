@@ -1,91 +1,105 @@
-// Состояние приложения
-let tasks = [];
+let tasks =;
+let customCategories = ['Default', 'Личное', 'Покупки', 'Работа'];
+let activeView = 'all'; // 'all' | 'completed' | название категории
+let durationMode = 'duration'; // 'duration' | 'deadline'
 let dirHandle = null;
-let currentTab = 'active';
 let swRegistration = null;
+let pendingImportTasks =;
 
-// Инициализация
 document.addEventListener('DOMContentLoaded', async () => {
   await initServiceWorker();
   requestNotificationPermission();
-  loadFromLocalStorage(); // Загружаем кэш до выбора папки
-  render();
+  loadState();
+  renderAll();
   startTicker();
   bindEvents();
 });
 
-// Регистрация SW
 async function initServiceWorker() {
   if ('serviceWorker' in navigator) {
     swRegistration = await navigator.serviceWorker.register('./sw.js');
   }
 }
 
-// Запрос прав на уведомления
 function requestNotificationPermission() {
   if ('Notification' in window && Notification.permission === 'default') {
     Notification.requestPermission();
   }
 }
 
-// --- РАБОТА С ФАЙЛОВОЙ СИСТЕМОЙ (MARKDOWN) ---
+// --- ХРАНЕНИЕ ДАННЫХ И MARKDOWN ---
+
+function loadState() {
+  const savedTasks = localStorage.getItem('md_tasks_v2');
+  const savedCats = localStorage.getItem('md_cats_v2');
+  if (savedTasks) tasks = JSON.parse(savedTasks);
+  if (savedCats) customCategories = JSON.parse(savedCats);
+  if (!customCategories.includes('Default')) customCategories.unshift('Default');
+}
+
+function saveState() {
+  localStorage.setItem('md_tasks_v2', JSON.stringify(tasks));
+  localStorage.setItem('md_cats_v2', JSON.stringify(customCategories));
+}
 
 async function selectFolder() {
   if (!('showDirectoryPicker' in window)) {
-    alert('Ваш браузер не поддерживает прямой доступ к папкам. Используйте Chrome на Android 11+. Данные пока сохраняются в память браузера.');
+    alert('Прямой доступ к папкам работает в Google Chrome на Android 11+. Вы всегда можете выгрузить единый .md бэкап через меню.');
     return;
   }
   try {
     dirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
-    document.getElementById('btn-folder').textContent = `📁 ${dirHandle.name}`;
+    document.getElementById('folder-status').textContent = `Папка: ${dirHandle.name}`;
     await syncFromFolder();
-  } catch (err) {
-    console.warn('Выбор папки отменен', err);
+  } catch (e) {
+    console.warn('Выбор папки отменен', e);
   }
 }
 
-// Чтение всех .md файлов из выбранной папки
 async function syncFromFolder() {
   if (!dirHandle) return;
-  const loadedTasks = [];
+  const loaded =;
   for await (const entry of dirHandle.values()) {
-    if (entry.kind === 'file' && entry.name.endsWith('.md')) {
+    if (entry.kind === 'file' && entry.name.endsWith('.md') && entry.name.startsWith('task_')) {
       const file = await entry.getFile();
-      const content = await file.text();
-      const parsed = parseMarkdownToTask(content, entry.name);
-      if (parsed) loadedTasks.push(parsed);
+      const parsed = parseSingleMarkdown(await file.text(), entry.name);
+      if (parsed) {
+        loaded.push(parsed);
+        if (!customCategories.includes(parsed.category)) customCategories.push(parsed.category);
+      }
     }
   }
-  tasks = loadedTasks;
-  saveToLocalStorage();
-  render();
-}
-
-// Запись конкретной задачи в .md файл на телефон
-async function saveTaskToMarkdownFile(task) {
-  saveToLocalStorage();
-  if (!dirHandle) return;
-
-  const fileName = `task_${task.id}.md`;
-  const mdContent = serializeTaskToMarkdown(task);
-
-  try {
-    const fileHandle = await dirHandle.getFileHandle(fileName, { create: true });
-    const writable = await fileHandle.createWritable();
-    await writable.write(mdContent);
-    await writable.close();
-  } catch (err) {
-    console.error('Ошибка записи MD файла:', err);
+  if (loaded.length > 0) {
+    tasks = loaded;
+    saveState();
+    renderAll();
   }
 }
 
-// Формат хранения внутри .md файла (YAML Frontmatter + Markdown текст)
+async function saveTask(task) {
+  if (!customCategories.includes(task.category)) {
+    customCategories.push(task.category);
+  }
+  saveState();
+
+  if (dirHandle) {
+    try {
+      const fileHandle = await dirHandle.getFileHandle(`task_${task.id}.md`, { create: true });
+      const writable = await fileHandle.createWritable();
+      await writable.write(serializeTaskToMarkdown(task));
+      await writable.close();
+    } catch (e) {
+      console.error('Ошибка записи MD:', e);
+    }
+  }
+}
+
 function serializeTaskToMarkdown(task) {
   return `---
 id: ${task.id}
 category: "${task.category.replace(/"/g, '\\"')}"
-notifyAt: "${task.notifyAt}"
-duration: ${task.duration}
+notifyAt: ${task.notifyAt ? `"${task.notifyAt}"` : 'null'}
+endAt: ${task.endAt ? `"${task.endAt}"` : 'null'}
 completed: ${task.completed}
 completedAt: ${task.completedAt ? `"${task.completedAt}"` : 'null'}
 notified: ${task.notified}
@@ -95,45 +109,96 @@ ${task.text}
 `;
 }
 
-// Парсинг .md файла обратно в объект JS
-function parseMarkdownToTask(mdText, fileName) {
+function parseSingleMarkdown(mdText, fileName = '') {
   const match = mdText.match(/^---\n([\s\S]*?)\n---\n\n?([\s\S]*)$/);
   if (!match) return null;
-
-  const metaLines = match[1].split('\n');
   const meta = {};
-  metaLines.forEach(line => {
+  match.split('\n').forEach(line => {
     const idx = line.indexOf(':');
     if (idx > -1) {
-      const key = line.slice(0, idx).trim();
-      let val = line.slice(idx + 1).trim();
-      if (val.startsWith('"') && val.endsWith('"')) val = val.slice(1, -1);
-      meta[key] = val;
+      const k = line.slice(0, idx).trim();
+      let v = line.slice(idx + 1).trim();
+      if (v.startsWith('"') && v.endsWith('"')) v = v.slice(1, -1);
+      meta[k] = v;
     }
   });
-
   return {
-    id: meta.id || fileName.replace('task_', '').replace('.md', ''),
-    category: meta.category || 'Общее',
-    notifyAt: meta.notifyAt,
-    duration: parseInt(meta.duration, 10) || 30,
+    id: meta.id || fileName.replace('task_', '').replace('.md', '') || Date.now().toString(),
+    category: meta.category || 'Default',
+    notifyAt: meta.notifyAt === 'null' || !meta.notifyAt ? null : meta.notifyAt,
+    endAt: meta.endAt === 'null' || !meta.endAt ? null : meta.endAt,
     completed: meta.completed === 'true',
-    completedAt: meta.completedAt === 'null' ? null : meta.completedAt,
+    completedAt: meta.completedAt === 'null' || !meta.completedAt ? null : meta.completedAt,
     notified: meta.notified === 'true',
-    text: match[2].trim()
+    text: match.trim()
   };
 }
 
-function saveToLocalStorage() {
-  localStorage.setItem('md_tasks_backup', JSON.stringify(tasks));
+// --- БЭКАП (ЭКСПОРТ / ИМПОРТ В ОДИН ФАЙЛ) ---
+
+function exportBackup() {
+  if (tasks.length === 0) {
+    alert('Нет задач для экспорта.');
+    return;
+  }
+  const bundle = tasks.map(t => serializeTaskToMarkdown(t)).join('\n===TASK_SEPARATOR===\n');
+  const blob = new Blob([bundle], { type: 'text/markdown;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const dateStr = new Date().toISOString().slice(0, 10);
+  a.href = url;
+  a.download = `md-tasker-backup-${dateStr}.md`;
+  a.click();
+  URL.revokeObjectURL(url);
 }
 
-function loadFromLocalStorage() {
-  const raw = localStorage.getItem('md_tasks_backup');
-  if (raw) tasks = JSON.parse(raw);
+function handleImportFile(e) {
+  const file = e.target.files;
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (ev) => {
+    const raw = ev.target.result;
+    const chunks = raw.split('\n===TASK_SEPARATOR===\n');
+    const parsedList = chunks.map(c => parseSingleMarkdown(c.trim())).filter(Boolean);
+
+    if (parsedList.length === 0) {
+      alert('Не удалось распознать задачи в выбранном файле.');
+      return;
+    }
+    pendingImportTasks = parsedList;
+    document.getElementById('import-count').textContent = parsedList.length;
+    document.getElementById('import-modal').classList.remove('hidden');
+  };
+  reader.readAsText(file);
+  e.target.value = '';
 }
 
-// --- ТАЙМЕРЫ, УВЕДОМЛЕНИЯ И ПРОВЕРКА ПРОСРОЧКИ ---
+async function applyImport(mode) {
+  if (mode === 'replace') {
+    tasks = pendingImportTasks;
+  } else {
+    // Дополнить: обновляем совпадающие ID, добавляем новые
+    const existingIds = new Set(tasks.map(t => t.id));
+    pendingImportTasks.forEach(imp => {
+      if (!existingIds.has(imp.id)) {
+        tasks.push(imp);
+      } else {
+        imp.id = `${imp.id}_${Math.floor(Math.random() * 1000)}`;
+        tasks.push(imp);
+      }
+    });
+  }
+  pendingImportTasks.forEach(t => {
+    if (!customCategories.includes(t.category)) customCategories.push(t.category);
+  });
+  saveState();
+  for (const t of tasks) await saveTask(t);
+  document.getElementById('import-modal').classList.add('hidden');
+  closeDrawer();
+  renderAll();
+}
+
+// --- УВЕДОМЛЕНИЯ И ПРОВЕРКА ПРОСРОЧКИ ---
 
 function startTicker() {
   setInterval(() => {
@@ -143,113 +208,145 @@ function startTicker() {
     tasks.forEach(task => {
       if (task.completed) return;
 
-      const startTime = new Date(task.notifyAt);
-      const endTime = new Date(startTime.getTime() + task.duration * 60000);
-
-      // 1. Проверка на отправку уведомления
-      if (!task.notified && now >= startTime) {
+      if (task.notifyAt && !task.notified && now >= new Date(task.notifyAt)) {
         task.notified = true;
         sendNotification(task);
-        saveTaskToMarkdownFile(task);
+        saveTask(task);
         needRender = true;
       }
 
-      // 2. Проверка на переход в статус "просрочена"
-      const isOverdueNow = now > endTime;
+      const isOverdueNow = task.endAt ? now > new Date(task.endAt) : false;
       if (task._wasOverdue !== isOverdueNow) {
         task._wasOverdue = isOverdueNow;
         needRender = true;
       }
     });
 
-    if (needRender) render();
+    if (needRender) renderTasksList();
   }, 1000);
 }
 
 function sendNotification(task) {
   if (Notification.permission !== 'granted') return;
-  const options = {
-    body: `[${task.category}] ${task.text}\nВремя на задачу: ${task.duration} мин.`,
-    vibrate: [200, 100, 200],
+  const opts = {
+    body: `[${task.category}] ${task.text}`,
+    vibrate:,
     tag: `task-${task.id}`
   };
-
-  if (swRegistration) {
-    swRegistration.showNotification('⏰ Пора приступить к задаче!', options);
-  } else {
-    new Notification('⏰ Пора приступить к задаче!', options);
-  }
+  if (swRegistration) swRegistration.showNotification('⏰ Напоминание о задаче', opts);
+  else new Notification('⏰ Напоминание о задаче', opts);
 }
 
-// --- UI И РЕНДЕРИНГ ---
+// Генерация ссылки для добавления в нативный Календарь Android (100% надежный будильник)
+function addToAndroidCalendar(id) {
+  const task = tasks.find(t => t.id === id);
+  if (!task || !task.notifyAt) return;
+  const start = new Date(task.notifyAt);
+  const end = task.endAt ? new Date(task.endAt) : new Date(start.getTime() + 30 * 60000);
+  const fmt = (d) => d.toISOString().replace(/[-:]/g, '').split('.') + 'Z';
+  const url = `https://google.com{encodeURIComponent(task.text)}&dates=${fmt(start)}/${fmt(end)}&details=${encodeURIComponent('Категория: ' + task.category)}`;
+  window.open(url, '_blank');
+}
 
-function render() {
-  renderTodayMotivation();
-  renderCategoriesFilter();
+// --- РЕНДЕРИНГ ---
+
+function renderAll() {
+  renderDrawer();
+  renderTodayBanner();
   renderTasksList();
 }
 
-function renderTodayMotivation() {
-  const todayStr = new Date().toISOString().slice(0, 10);
-  const completedToday = tasks.filter(t => t.completed && t.completedAt && t.completedAt.startsWith(todayStr));
+function renderDrawer() {
+  const listEl = document.getElementById('drawer-lists');
+  const activeTasks = tasks.filter(t => !t.completed);
+  const completedCount = tasks.filter(t => t.completed).length;
 
-  document.getElementById('today-count').textContent = completedToday.length;
-  const listEl = document.getElementById('today-list');
-  listEl.innerHTML = completedToday.length
-    ? completedToday.map(t => `<li><strong>[${escapeHtml(t.category)}]</strong> ${escapeHtml(t.text)}</li>`).join('')
-    : '<li style="list-style:none; opacity:0.6;">Пока нет завершенных задач за сегодня. Самое время начать!</li>';
+  let html = `
+    <li class="drawer-item ${activeView === 'all' ? 'active' : ''}" onclick="switchView('all')">
+      <span>🏠 Все списки</span>
+      ${activeTasks.length ? `<span class="drawer-badge">${activeTasks.length}</span>` : ''}
+    </li>
+  `;
+
+  customCategories.forEach(cat => {
+    const count = activeTasks.filter(t => t.category === cat).length;
+    html += `
+      <li class="drawer-item ${activeView === cat ? 'active' : ''}" onclick="switchView('${escapeAttr(cat)}')">
+        <span>📋 ${escapeHtml(cat)}</span>
+        ${count ? `<span class="drawer-badge">${count}</span>` : ''}
+      </li>
+    `;
+  });
+
+  html += `
+    <div class="drawer-divider"></div>
+    <li class="drawer-item ${activeView === 'completed' ? 'active' : ''}" onclick="switchView('completed')">
+      <span>✅ Завершенные</span>
+      ${completedCount ? `<span class="drawer-badge">${completedCount}</span>` : ''}
+    </li>
+  `;
+
+  listEl.innerHTML = html;
 }
 
-function renderCategoriesFilter() {
-  const select = document.getElementById('category-filter');
-  const datalist = document.getElementById('categories-datalist');
-  const currentVal = select.value;
-
-  const categories = [...new Set(tasks.map(t => t.category))].sort();
-
-  select.innerHTML = '<option value="all">Все категории</option>' +
-    categories.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
-  if (categories.includes(currentVal)) select.value = currentVal;
-
-  datalist.innerHTML = categories.map(c => `<option value="${escapeHtml(c)}">`).join('');
+function renderTodayBanner() {
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const doneToday = tasks.filter(t => t.completed && t.completedAt && t.completedAt.startsWith(todayStr));
+  document.getElementById('today-count').textContent = doneToday.length;
+  document.getElementById('today-count-text').textContent = doneToday.length;
+  document.getElementById('today-list').innerHTML = doneToday.length
+    ? doneToday.map(t => `<li><strong>[${escapeHtml(t.category)}]</strong> ${escapeHtml(t.text)}</li>`).join('')
+    : '<li style="list-style:none; opacity:0.6;">Сегодня пока нет завершенных задач.</li>';
 }
 
 function renderTasksList() {
   const container = document.getElementById('tasks-container');
-  const filterCat = document.getElementById('category-filter').value;
+  const titleEl = document.getElementById('current-view-title');
   const now = new Date();
 
+  if (activeView === 'all') titleEl.textContent = 'Все списки';
+  else if (activeView === 'completed') titleEl.textContent = 'Завершенные';
+  else titleEl.textContent = activeView;
+
   const filtered = tasks.filter(t => {
-    const tabMatch = currentTab === 'active' ? !t.completed : t.completed;
-    const catMatch = filterCat === 'all' || t.category === filterCat;
-    return tabMatch && catMatch;
+    if (activeView === 'completed') return t.completed;
+    if (t.completed) return false;
+    return activeView === 'all' || t.category === activeView;
   });
 
-  // Сортировка: активные по времени начала, выполненные — свежие сверху
+  // Сортировка: задачи со временем идут первыми по дате, задачи без времени — в конце
   filtered.sort((a, b) => {
-    if (currentTab === 'active') return new Date(a.notifyAt) - new Date(b.notifyAt);
-    return new Date(b.completedAt) - new Date(a.completedAt);
+    if (activeView === 'completed') return new Date(b.completedAt) - new Date(a.completedAt);
+    const timeA = a.notifyAt || a.endAt;
+    const timeB = b.notifyAt || b.endAt;
+    if (timeA && timeB) return new Date(timeA) - new Date(timeB);
+    if (timeA && !timeB) return -1;
+    if (!timeA && timeB) return 1;
+    return Number(a.id) - Number(b.id);
   });
 
   if (filtered.length === 0) {
-    container.innerHTML = `<p style="text-align:center; color:#777; margin-top:30px;">Список пуст</p>`;
+    container.innerHTML = `<p style="text-align:center; color:var(--text-muted); margin-top:40px;">В этом списке пока пусто</p>`;
     return;
   }
 
   container.innerHTML = filtered.map(task => {
-    const start = new Date(task.notifyAt);
-    const deadline = new Date(start.getTime() + task.duration * 60000);
-    const isOverdue = !task.completed && now > deadline;
-
-    let statusClass = '';
-    let statusText = `Старт: ${formatDate(start)} (${task.duration} мин)`;
+    const isOverdue = !task.completed && task.endAt && now > new Date(task.endAt);
+    let statusClass = task.completed ? 'completed' : (isOverdue ? 'overdue' : '');
+    let statusText = '';
 
     if (task.completed) {
-      statusClass = 'completed';
-      statusText = `✓ Выполнено: ${formatDate(new Date(task.completedAt))}`;
+      statusText = `✓ Выполнено ${formatDate(new Date(task.completedAt))}`;
     } else if (isOverdue) {
-      statusClass = 'overdue';
-      statusText = `🔥 ПРОСРОЧЕНА (дедлайн был ${formatDate(deadline)})`;
+      statusText = `🔥 ПРОСРОЧЕНА (до ${formatDate(new Date(task.endAt))})`;
+    } else if (task.notifyAt && task.endAt) {
+      statusText = `⏰ ${formatDate(new Date(task.notifyAt))} → ${formatDate(new Date(task.endAt))}`;
+    } else if (task.notifyAt) {
+      statusText = `⏰ ${formatDate(new Date(task.notifyAt))}`;
+    } else if (task.endAt) {
+      statusText = `⏳ Срок до ${formatDate(new Date(task.endAt))}`;
+    } else {
+      statusText = 'Без срока';
     }
 
     return `
@@ -259,114 +356,201 @@ function renderTasksList() {
           <span class="badge-status">${statusText}</span>
         </div>
         <div class="task-body">${escapeHtml(task.text)}</div>
-        <div class="task-meta">
-          <span>Файл: task_${task.id}.md</span>
-          <div class="task-actions">
-            ${!task.completed ? `<button class="btn-sm btn-edit" onclick="openEditModal('${task.id}')">✏️ Изм.</button>` : ''}
-            ${!task.completed ? `<button class="btn-sm btn-done" onclick="completeTask('${task.id}')">✓ Готово</button>` : ''}
-          </div>
+        <div class="task-actions">
+          ${!task.completed && task.notifyAt ? `<button class="btn-sm btn-cal" onclick="addToAndroidCalendar('${task.id}')">📅 В календарь</button>` : ''}
+          ${!task.completed ? `<button class="btn-sm btn-edit" onclick="openTaskScreen('${task.id}')">✏️ Изм.</button>` : ''}
+          ${!task.completed ? `<button class="btn-sm btn-done" onclick="completeTask('${task.id}')">✓ Готово</button>` : ''}
         </div>
       </div>
     `;
   }).join('');
 }
 
-// --- ДЕЙСТВИЯ ПОЛЬЗОВАТЕЛЯ ---
+// --- НАВИГАЦИЯ И ФОРМА ---
+
+window.switchView = function(view) {
+  activeView = view;
+  closeDrawer();
+  renderAll();
+};
+
+function openDrawer() {
+  document.getElementById('drawer').classList.add('open');
+  document.getElementById('drawer-overlay').classList.remove('hidden');
+}
+
+function closeDrawer() {
+  document.getElementById('drawer').classList.remove('open');
+  document.getElementById('drawer-overlay').classList.add('hidden');
+}
+
+function populateCategorySelect(selectedCat = 'Default') {
+  const select = document.getElementById('task-category-select');
+  select.innerHTML = customCategories.map(c =>
+    `<option value="${escapeAttr(c)}" ${c === selectedCat ? 'selected' : ''}>${escapeHtml(c)}</option>`
+  ).join('');
+}
+
+window.openTaskScreen = function(editId = null) {
+  const form = document.getElementById('task-form');
+  form.reset();
+  document.getElementById('task-id').value = '';
+  setDurationMode('duration');
+
+  if (editId) {
+    const task = tasks.find(t => t.id === editId);
+    if (!task) return;
+    document.getElementById('screen-title').textContent = 'Редактировать задачу';
+    document.getElementById('task-id').value = task.id;
+    document.getElementById('task-text').value = task.text;
+    populateCategorySelect(task.category);
+
+    if (task.notifyAt) {
+      const [d, t] = task.notifyAt.split('T');
+      document.getElementById('task-date').value = d;
+      document.getElementById('task-time').value = t.slice(0, 5);
+    }
+    if (task.endAt) {
+      setDurationMode('deadline');
+      const [ed, et] = task.endAt.split('T');
+      document.getElementById('task-end-date').value = ed;
+      document.getElementById('task-end-time').value = et.slice(0, 5);
+    }
+  } else {
+    document.getElementById('screen-title').textContent = 'Новая задача';
+    const defaultCat = (activeView !== 'all' && activeView !== 'completed') ? activeView : 'Default';
+    populateCategorySelect(defaultCat);
+  }
+
+  document.getElementById('task-screen').classList.remove('hidden');
+};
+
+function setDurationMode(mode) {
+  durationMode = mode;
+  document.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
+  document.getElementById('duration-input-wrap').classList.toggle('hidden', mode !== 'duration');
+  document.getElementById('deadline-input-wrap').classList.toggle('hidden', mode !== 'deadline');
+}
 
 function bindEvents() {
+  document.getElementById('btn-menu').addEventListener('click', openDrawer);
+  document.getElementById('drawer-overlay').addEventListener('click', closeDrawer);
   document.getElementById('btn-folder').addEventListener('click', selectFolder);
-  document.getElementById('category-filter').addEventListener('change', renderTasksList);
 
-  document.querySelectorAll('.tab').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
-      e.target.classList.add('active');
-      currentTab = e.target.dataset.tab;
-      renderTasksList();
-    });
+  document.getElementById('fab-add').addEventListener('click', () => openTaskScreen());
+  document.getElementById('btn-close-screen').addEventListener('click', () => {
+    document.getElementById('task-screen').classList.add('hidden');
   });
 
-  document.getElementById('fab-add').addEventListener('click', () => {
-    document.getElementById('modal-title').textContent = 'Новая задача';
-    document.getElementById('task-id').value = '';
-    document.getElementById('task-form').reset();
-    // По умолчанию время +5 минут от текущего
-    const defTime = new Date(Date.now() + 5 * 60000);
-    defTime.setMinutes(defTime.getMinutes() - defTime.getTimezoneOffset());
-    document.getElementById('task-time').value = defTime.toISOString().slice(0, 16);
-    document.getElementById('modal').classList.remove('hidden');
+  document.getElementById('btn-clear-time').addEventListener('click', () => {
+    document.getElementById('task-date').value = '';
+    document.getElementById('task-time').value = '';
   });
 
-  document.getElementById('btn-cancel').addEventListener('click', () => {
-    document.getElementById('modal').classList.add('hidden');
+  document.querySelectorAll('.mode-btn').forEach(btn => {
+    btn.addEventListener('click', () => setDurationMode(btn.dataset.mode));
   });
 
+  // Добавление категории из шторки или экрана создания
+  const addCategoryFlow = () => {
+    const name = prompt('Введите название новой категории:');
+    if (name && name.trim()) {
+      const clean = name.trim();
+      if (!customCategories.includes(clean)) customCategories.push(clean);
+      saveState();
+      renderDrawer();
+      populateCategorySelect(clean);
+    }
+  };
+  document.getElementById('btn-new-cat').addEventListener('click', addCategoryFlow);
+  document.getElementById('btn-inline-add-cat').addEventListener('click', addCategoryFlow);
+
+  // Бэкапы
+  document.getElementById('btn-export').addEventListener('click', exportBackup);
+  document.getElementById('btn-import').addEventListener('click', () => document.getElementById('import-file-input').click());
+  document.getElementById('import-file-input').addEventListener('change', handleImportFile);
+  document.getElementById('btn-import-merge').addEventListener('click', () => applyImport('merge'));
+  document.getElementById('btn-import-replace').addEventListener('click', () => applyImport('replace'));
+  document.getElementById('btn-import-cancel').addEventListener('click', () => document.getElementById('import-modal').classList.add('hidden'));
+
+  // Сохранение формы
   document.getElementById('task-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const id = document.getElementById('task-id').value;
-    const category = document.getElementById('task-category').value.trim();
     const text = document.getElementById('task-text').value.trim();
-    const notifyAt = document.getElementById('task-time').value;
-    const duration = parseInt(document.getElementById('task-duration').value, 10);
+    const category = document.getElementById('task-category-select').value || 'Default';
 
-    if (id) {
-      // Редактирование
-      const task = tasks.find(t => t.id === id);
-      if (task) {
-        task.category = category;
-        task.text = text;
-        task.notifyAt = notifyAt;
-        task.duration = duration;
-        task.notified = new Date(notifyAt) <= new Date(); // Сброс флага, если время перенесли на будущее
-        await saveTaskToMarkdownFile(task);
+    const dVal = document.getElementById('task-date').value;
+    const tVal = document.getElementById('task-time').value;
+    let notifyAt = null;
+    if (dVal && tVal) notifyAt = `${dVal}T${tVal}`;
+    else if (dVal) notifyAt = `${dVal}T09:00`;
+    else if (tVal) notifyAt = `${new Date().toISOString().slice(0, 10)}T${tVal}`;
+
+    let endAt = null;
+    if (durationMode === 'duration') {
+      const mins = parseInt(document.getElementById('task-duration').value, 10);
+      if (mins > 0) {
+        const baseTime = notifyAt ? new Date(notifyAt) : new Date();
+        const endObj = new Date(baseTime.getTime() + mins * 60000);
+        endObj.setMinutes(endObj.getMinutes() - endObj.getTimezoneOffset());
+        endAt = endObj.toISOString().slice(0, 16);
       }
     } else {
-      // Создание
+      const ed = document.getElementById('task-end-date').value;
+      const et = document.getElementById('task-end-time').value;
+      if (ed && et) endAt = `${ed}T${et}`;
+      else if (ed) endAt = `${ed}T23:59`;
+      else if (et) endAt = `${(dVal || new Date().toISOString().slice(0, 10))}T${et}`;
+    }
+
+    if (id) {
+      const task = tasks.find(t => t.id === id);
+      if (task) {
+        task.text = text;
+        task.category = category;
+        task.notifyAt = notifyAt;
+        task.endAt = endAt;
+        task.notified = notifyAt ? new Date(notifyAt) <= new Date() : false;
+        await saveTask(task);
+      }
+    } else {
       const newTask = {
         id: Date.now().toString(),
-        category,
         text,
+        category,
         notifyAt,
-        duration,
+        endAt,
         completed: false,
         completedAt: null,
         notified: false
       };
       tasks.push(newTask);
-      await saveTaskToMarkdownFile(newTask);
+      await saveTask(newTask);
     }
 
-    document.getElementById('modal').classList.add('hidden');
-    render();
+    document.getElementById('task-screen').classList.add('hidden');
+    renderAll();
   });
 }
-
-window.openEditModal = function(id) {
-  const task = tasks.find(t => t.id === id);
-  if (!task) return;
-  document.getElementById('modal-title').textContent = 'Редактировать задачу';
-  document.getElementById('task-id').value = task.id;
-  document.getElementById('task-category').value = task.category;
-  document.getElementById('task-text').value = task.text;
-  document.getElementById('task-time').value = task.notifyAt;
-  document.getElementById('task-duration').value = task.duration;
-  document.getElementById('modal').classList.remove('hidden');
-};
 
 window.completeTask = async function(id) {
   const task = tasks.find(t => t.id === id);
   if (!task) return;
   task.completed = true;
   task.completedAt = new Date().toISOString();
-  await saveTaskToMarkdownFile(task);
-  render();
+  await saveTask(task);
+  renderAll();
 };
 
-// Утилиты
-function formatDate(dateObj) {
-  return dateObj.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+function formatDate(d) {
+  return d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 }
 
 function escapeHtml(str) {
-  return str.replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+  return String(str).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+}
+
+function escapeAttr(str) {
+  return String(str).replace(/'/g, "\\'").replace(/"/g, '&quot;');
 }

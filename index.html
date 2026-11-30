@@ -3,78 +3,136 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <meta name="theme-color" content="#6200ee">
+  <meta name="theme-color" content="#0d253f">
   <title>MD Tasker</title>
   <link rel="manifest" href="manifest.json">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header>
-    <div class="header-top">
-      <h1>MD Tasker</h1>
-      <button id="btn-folder" class="btn-outline" title="Выбрать папку на телефоне">📁 Папка: Не выбрана</button>
-    </div>
-    
-    <!-- Блок мотивации: выполнено сегодня -->
-    <div class="motivation-card">
-      <div class="motivation-header">
-        <span>🏆 Выполнено сегодня: <strong id="today-count">0</strong></span>
-      </div>
-      <ul id="today-list" class="today-mini-list"></ul>
+  <!-- Затемнение фона при открытии шторки -->
+  <div id="drawer-overlay" class="drawer-overlay hidden"></div>
+
+  <!-- Боковая шторка навигации (как на референсе) -->
+  <aside id="drawer" class="drawer">
+    <div class="drawer-header">
+      <div class="app-logo">✓</div>
+      <h2>MD Tasker</h2>
+      <p id="folder-status" class="folder-subtitle">Хранилище: Память браузера</p>
+      <button id="btn-folder" class="btn-drawer-action">📁 Привязать папку .md</button>
     </div>
 
-    <!-- Вкладки -->
-    <nav class="tabs">
-      <button class="tab active" data-tab="active">Активные</button>
-      <button class="tab" data-tab="completed">Архив выполненных</button>
-    </nav>
+    <div class="drawer-section-title">СПИСКИ ЗАДАЧ</div>
+    <ul id="drawer-lists" class="drawer-menu">
+      <!-- Генерируется через JS: Все списки, Default, пользовательские категории, Завершенные -->
+    </ul>
+
+    <div class="drawer-divider"></div>
+    <div class="drawer-section-title">ДАННЫЕ И БЭКАП</div>
+    <ul class="drawer-menu">
+      <li id="btn-new-cat" class="drawer-item"><span>➕ Создать категорию</span></li>
+      <li id="btn-export" class="drawer-item"><span>📤 Экспорт бэкапа (.md)</span></li>
+      <li id="btn-import" class="drawer-item"><span>📥 Импорт из бэкапа</span></li>
+    </ul>
+    <input type="file" id="import-file-input" accept=".md,.txt,.json" class="hidden">
+  </aside>
+
+  <!-- Главный экран -->
+  <header class="topbar">
+    <button id="btn-menu" class="icon-btn" aria-label="Меню">☰</button>
+    <h1 id="current-view-title">Все списки</h1>
+    <div class="today-badge" title="Выполнено сегодня">🏆 <span id="today-count">0</span></div>
   </header>
 
-  <main>
-    <!-- Фильтр по категориям -->
-    <div class="filter-bar">
-      <select id="category-filter">
-        <option value="all">Все категории</option>
-      </select>
-    </div>
+  <!-- Плашка мотивации за сегодня (раскрывается по клику) -->
+  <details class="today-banner">
+    <summary>Сегодня выполнено задач: <strong id="today-count-text">0</strong> (нажмите, чтобы увидеть)</summary>
+    <ul id="today-list" class="today-mini-list"></ul>
+  </details>
 
-    <!-- Список задач -->
+  <main>
     <div id="tasks-container" class="tasks-list"></div>
   </main>
 
-  <!-- Кнопка добавления -->
-  <button id="fab-add" class="fab">+</button>
+  <button id="fab-add" class="fab" aria-label="Добавить задачу">+</button>
 
-  <!-- Модальное окно создания / редактирования -->
-  <div id="modal" class="modal hidden">
-    <div class="modal-content">
-      <h2 id="modal-title">Новая задача</h2>
-      <form id="task-form">
-        <input type="hidden" id="task-id">
-        
-        <label>Категория (список)</label>
-        <input type="text" id="task-category" list="categories-datalist" placeholder="Например: Работа, Дом" required>
-        <datalist id="categories-datalist"></datalist>
+  <!-- Полноэкранная страница создания / редактирования задачи -->
+  <div id="task-screen" class="fullscreen-page hidden">
+    <header class="topbar">
+      <button type="button" id="btn-close-screen" class="icon-btn">←</button>
+      <h2 id="screen-title">Новая задача</h2>
+      <div style="width: 36px;"></div>
+    </header>
 
-        <label>Текст заметки / задачи (поддерживает Markdown)</label>
-        <textarea id="task-text" rows="4" placeholder="Что нужно сделать..." required></textarea>
+    <form id="task-form" class="screen-body">
+      <input type="hidden" id="task-id">
 
+      <!-- 1. Текст задачи -->
+      <div class="form-group">
+        <label>Что нужно сделать?</label>
+        <textarea id="task-text" rows="4" placeholder="Введите текст задачи или заметки..." required></textarea>
+      </div>
+
+      <!-- 2. Уведомление (необязательно, нативные календарь и круглые часы) -->
+      <div class="form-group">
+        <div class="label-row">
+          <label>Уведомление (необязательно)</label>
+          <button type="button" id="btn-clear-time" class="btn-link">Сбросить</button>
+        </div>
         <div class="row">
           <div class="col">
-            <label>Время уведомления</label>
-            <input type="datetime-local" id="task-time" required>
+            <input type="date" id="task-date" class="native-picker">
           </div>
           <div class="col">
-            <label>Длительность (мин)</label>
-            <input type="number" id="task-duration" min="1" value="30" required>
+            <input type="time" id="task-time" class="native-picker">
           </div>
         </div>
+      </div>
 
-        <div class="modal-actions">
-          <button type="button" id="btn-cancel" class="btn-secondary">Отмена</button>
-          <button type="submit" class="btn-primary">Сохранить в .md</button>
+      <!-- 3. Длительность или срок завершения (необязательно) -->
+      <div class="form-group">
+        <div class="label-row">
+          <label>Длительность / Срок (необязательно)</label>
+          <div class="mode-switch">
+            <button type="button" class="mode-btn active" data-mode="duration">В минутах</button>
+            <button type="button" class="mode-btn" data-mode="deadline">До времени</button>
+          </div>
         </div>
-      </form>
+        <div id="duration-input-wrap">
+          <input type="number" id="task-duration" min="1" placeholder="Например: 30 (минут)">
+        </div>
+        <div id="deadline-input-wrap" class="hidden">
+          <div class="row">
+            <div class="col"><input type="date" id="task-end-date" class="native-picker"></div>
+            <div class="col"><input type="time" id="task-end-time" class="native-picker"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 4. Категория в самом конце (выпадающий список, по умолчанию Default) -->
+      <div class="form-group">
+        <label>Список (категория)</label>
+        <div class="row align-center">
+          <select id="task-category-select"></select>
+          <button type="button" id="btn-inline-add-cat" class="btn-square" title="Новая категория">+</button>
+        </div>
+      </div>
+
+      <button type="submit" class="fab-save" aria-label="Сохранить">✓</button>
+    </form>
+  </div>
+
+  <!-- Модалка выбора режима импорта бэкапа -->
+  <div id="import-modal" class="modal hidden">
+    <div class="modal-content">
+      <h3>Восстановление из бэкапа</h3>
+      <p style="font-size: 0.9rem; color: var(--text-muted); margin: 10px 0 16px;">
+        Найдено задач в файле: <strong id="import-count" style="color: #fff;">0</strong>. Как их загрузить?
+      </p>
+      <div class="modal-col-actions">
+        <button id="btn-import-merge" class="btn-primary">➕ Дополнить текущие задачи</button>
+        <button id="btn-import-replace" class="btn-danger">🔄 Заменить все текущие</button>
+        <button id="btn-import-cancel" class="btn-secondary">Отмена</button>
+      </div>
     </div>
   </div>
 
