@@ -9,51 +9,51 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <!-- Затемнение фона при открытии шторки -->
+  <!-- Затемнение фона -->
   <div id="drawer-overlay" class="drawer-overlay hidden"></div>
 
-  <!-- Боковая шторка навигации (как на референсе) -->
+  <!-- Боковая шторка навигации -->
   <aside id="drawer" class="drawer">
     <div class="drawer-header">
       <div class="app-logo">✓</div>
       <h2>MD Tasker</h2>
-      <p id="folder-status" class="folder-subtitle">Хранилище: Память браузера</p>
-      <button id="btn-folder" class="btn-drawer-action">📁 Привязать папку .md</button>
+      <p id="drawer-folder-badge" class="folder-subtitle">Папка .md: не привязана</p>
     </div>
 
     <div class="drawer-section-title">СПИСКИ ЗАДАЧ</div>
-    <ul id="drawer-lists" class="drawer-menu">
-      <!-- Генерируется через JS: Все списки, Default, пользовательские категории, Завершенные -->
-    </ul>
+    <ul id="drawer-lists" class="drawer-menu"></ul>
 
     <div class="drawer-divider"></div>
-    <div class="drawer-section-title">ДАННЫЕ И БЭКАП</div>
     <ul class="drawer-menu">
       <li id="btn-new-cat" class="drawer-item"><span>➕ Создать категорию</span></li>
-      <li id="btn-export" class="drawer-item"><span>📤 Экспорт бэкапа (.md)</span></li>
-      <li id="btn-import" class="drawer-item"><span>📥 Импорт из бэкапа</span></li>
+      <li id="btn-open-settings" class="drawer-item"><span>⚙️ Настройки и Бэкап</span></li>
     </ul>
-    <input type="file" id="import-file-input" accept=".md,.txt,.json" class="hidden">
   </aside>
 
   <!-- Главный экран -->
   <header class="topbar">
-    <button id="btn-menu" class="icon-btn" aria-label="Меню">☰</button>
+    <button type="button" id="btn-menu" class="icon-btn" aria-label="Меню">☰</button>
     <h1 id="current-view-title">Все списки</h1>
     <div class="today-badge" title="Выполнено сегодня">🏆 <span id="today-count">0</span></div>
   </header>
 
-  <!-- Плашка мотивации за сегодня (раскрывается по клику) -->
+  <!-- Плашка мотивации за сегодня -->
   <details class="today-banner">
-    <summary>Сегодня выполнено задач: <strong id="today-count-text">0</strong> (нажмите, чтобы увидеть)</summary>
+    <summary>Сегодня выполнено задач: <strong id="today-count-text">0</strong> (нажмите для просмотра)</summary>
     <ul id="today-list" class="today-mini-list"></ul>
   </details>
+
+  <!-- Баннер быстрого переподключения папки (если она была выбрана ранее) -->
+  <div id="reconnect-bar" class="reconnect-bar hidden">
+    <span>📁 Папка <strong id="reconnect-folder-name"></strong> готова к синхронизации</span>
+    <button type="button" id="btn-reconnect-folder" class="btn-sm btn-done">Подключить</button>
+  </div>
 
   <main>
     <div id="tasks-container" class="tasks-list"></div>
   </main>
 
-  <button id="fab-add" class="fab" aria-label="Добавить задачу">+</button>
+  <button type="button" id="fab-add" class="fab" aria-label="Добавить задачу">+</button>
 
   <!-- Полноэкранная страница создания / редактирования задачи -->
   <div id="task-screen" class="fullscreen-page hidden">
@@ -69,7 +69,7 @@
       <!-- 1. Текст задачи -->
       <div class="form-group">
         <label>Что нужно сделать?</label>
-        <textarea id="task-text" rows="4" placeholder="Введите текст задачи или заметки..." required></textarea>
+        <textarea id="task-text" rows="5" placeholder="Введите текст задачи или заметки (поддерживается Markdown)..." required></textarea>
       </div>
 
       <!-- 2. Уведомление (необязательно, нативные календарь и круглые часы) -->
@@ -113,12 +113,55 @@
         <label>Список (категория)</label>
         <div class="row align-center">
           <select id="task-category-select"></select>
-          <button type="button" id="btn-inline-add-cat" class="btn-square" title="Новая категория">+</button>
+          <button type="button" id="btn-inline-add-cat" class="btn-square" title="Создать категорию">+</button>
         </div>
       </div>
 
       <button type="submit" class="fab-save" aria-label="Сохранить">✓</button>
     </form>
+  </div>
+
+  <!-- Полноэкранный раздел: Настройки, Папка .md и Бэкапы -->
+  <div id="settings-screen" class="fullscreen-page hidden">
+    <header class="topbar">
+      <button type="button" id="btn-close-settings" class="icon-btn">←</button>
+      <h2>Настройки и Бэкап</h2>
+      <div style="width: 36px;"></div>
+    </header>
+
+    <div class="screen-body">
+      <!-- Блок 1: Хранилище Markdown на телефоне -->
+      <div class="settings-card">
+        <h3>📁 Хранение в Markdown на телефоне</h3>
+        <p class="settings-desc">
+          Выберите папку в памяти смартфона (например, <code>Documents/Tasks</code>). Каждая задача будет автоматически сохраняться как отдельный файл <code>.md</code> и никогда не удалится при очистке браузера.
+        </p>
+        <div class="settings-status" id="settings-folder-status">Статус: папка не выбрана</div>
+        <button type="button" id="btn-select-folder" class="btn-primary full-width">Выбрать папку на устройстве</button>
+      </div>
+
+      <!-- Блок 2: Бэкап в единый файл -->
+      <div class="settings-card">
+        <h3>💾 Резервное копирование (единый файл)</h3>
+        <p class="settings-desc">
+          Выгрузите все активные и завершенные задачи в один <code>.md</code> файл или восстановите их с выбором режима слияния.
+        </p>
+        <div class="settings-actions-col">
+          <button type="button" id="btn-export" class="btn-primary full-width">📤 Экспортировать всё в один файл</button>
+          <button type="button" id="btn-import" class="btn-outline-full full-width">📥 Импортировать из файла бэкапа</button>
+        </div>
+        <input type="file" id="import-file-input" accept=".md,.txt,.json" class="hidden">
+      </div>
+
+      <!-- Блок 3: Уведомления -->
+      <div class="settings-card">
+        <h3>🔔 Уведомления Android</h3>
+        <p class="settings-desc">
+          Проверьте, выданы ли приложению системные права на отправку уведомлений.
+        </p>
+        <button type="button" id="btn-test-notif" class="btn-outline-full full-width">Проверить уведомление сейчас</button>
+      </div>
+    </div>
   </div>
 
   <!-- Модалка выбора режима импорта бэкапа -->
@@ -129,9 +172,9 @@
         Найдено задач в файле: <strong id="import-count" style="color: #fff;">0</strong>. Как их загрузить?
       </p>
       <div class="modal-col-actions">
-        <button id="btn-import-merge" class="btn-primary">➕ Дополнить текущие задачи</button>
-        <button id="btn-import-replace" class="btn-danger">🔄 Заменить все текущие</button>
-        <button id="btn-import-cancel" class="btn-secondary">Отмена</button>
+        <button type="button" id="btn-import-merge" class="btn-primary">➕ Дополнить текущие задачи</button>
+        <button type="button" id="btn-import-replace" class="btn-danger">🔄 Заменить все текущие</button>
+        <button type="button" id="btn-import-cancel" class="btn-secondary">Отмена</button>
       </div>
     </div>
   </div>

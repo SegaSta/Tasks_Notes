@@ -1,23 +1,29 @@
-let tasks =;
+let tasks = [];
 let customCategories = ['Default', 'Личное', 'Покупки', 'Работа'];
-let activeView = 'all'; // 'all' | 'completed' | название категории
-let durationMode = 'duration'; // 'duration' | 'deadline'
+let activeView = 'all';
+let durationMode = 'duration';
 let dirHandle = null;
+let savedDirHandle = null;
 let swRegistration = null;
-let pendingImportTasks =;
+let pendingImportTasks = [];
 
 document.addEventListener('DOMContentLoaded', async () => {
-  await initServiceWorker();
-  requestNotificationPermission();
+  bindEvents();
   loadState();
   renderAll();
+  await initServiceWorker();
+  requestNotificationPermission();
+  await checkSavedDirectoryHandle();
   startTicker();
-  bindEvents();
 });
 
 async function initServiceWorker() {
   if ('serviceWorker' in navigator) {
-    swRegistration = await navigator.serviceWorker.register('./sw.js');
+    try {
+      swRegistration = await navigator.serviceWorker.register('./sw.js');
+    } catch (e) {
+      console.warn('SW registration failed:', e);
+    }
   }
 }
 
@@ -27,13 +33,84 @@ function requestNotificationPermission() {
   }
 }
 
+// --- INDEXEDDB ДЛЯ ЗАПОМИНАНИЯ ВЫБРАННОЙ ПАПКИ ---
+
+function openHandleDB() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open('md_tasker_fs_db', 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('handles');
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function storeDirectoryHandle(handle) {
+  const db = await openHandleDB();
+  const tx = db.transaction('handles', 'readwrite');
+  tx.objectStore('handles').put(handle, 'tasksDir');
+}
+
+async function getStoredDirectoryHandle() {
+  try {
+    const db = await openHandleDB();
+    return await new Promise((resolve) => {
+      const tx = db.transaction('handles', 'readonly');
+      const req = tx.objectStore('handles').get('tasksDir');
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => resolve(null);
+    });
+  } catch (e) {
+    return null;
+  }
+}
+
+async function checkSavedDirectoryHandle() {
+  if (!('showDirectoryPicker' in window)) return;
+  savedDirHandle = await getStoredDirectoryHandle();
+  if (savedDirHandle) {
+    const perm = await savedDirHandle.queryPermission({ mode: 'readwrite' });
+    if (perm === 'granted') {
+      dirHandle = savedDirHandle;
+      updateFolderUI(dirHandle.name);
+      await syncFromFolder();
+    } else {
+      document.getElementById('reconnect-folder-name').textContent = savedDirHandle.name;
+      document.getElementById('reconnect-bar').classList.remove('hidden');
+    }
+  }
+}
+
+async function reconnectSavedFolder() {
+  if (!savedDirHandle) return;
+  try {
+    const perm = await savedDirHandle.requestPermission({ mode: 'readwrite' });
+    if (perm === 'granted') {
+      dirHandle = savedDirHandle;
+      document.getElementById('reconnect-bar').classList.add('hidden');
+      updateFolderUI(dirHandle.name);
+      await syncFromFolder();
+    }
+  } catch (e) {
+    console.warn('Не удалось переподключить папку:', e);
+  }
+}
+
+function updateFolderUI(folderName) {
+  document.getElementById('drawer-folder-badge').textContent = `Папка .md: ${folderName}`;
+  document.getElementById('settings-folder-status').textContent = `Статус: подключена папка «${folderName}»`;
+}
+
 // --- ХРАНЕНИЕ ДАННЫХ И MARKDOWN ---
 
 function loadState() {
-  const savedTasks = localStorage.getItem('md_tasks_v2');
-  const savedCats = localStorage.getItem('md_cats_v2');
-  if (savedTasks) tasks = JSON.parse(savedTasks);
-  if (savedCats) customCategories = JSON.parse(savedCats);
+  try {
+    const savedTasks = localStorage.getItem('md_tasks_v2');
+    const savedCats = localStorage.getItem('md_cats_v2');
+    if (savedTasks) tasks = JSON.parse(savedTasks);
+    if (savedCats) customCategories = JSON.parse(savedCats);
+  } catch (e) {
+    tasks = [];
+  }
   if (!customCategories.includes('Default')) customCategories.unshift('Default');
 }
 
@@ -44,13 +121,20 @@ function saveState() {
 
 async function selectFolder() {
   if (!('showDirectoryPicker' in window)) {
-    alert('Прямой доступ к папкам работает в Google Chrome на Android 11+. Вы всегда можете выгрузить единый .md бэкап через меню.');
+    alert('Прямой доступ к папкам поддерживается в Google Chrome на Android 11+. Вы можете использовать единый файл бэкапа ниже.');
     return;
   }
   try {
     dirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
-    document.getElementById('folder-status').textContent = `Папка: ${dirHandle.name}`;
+    await storeDirectoryHandle(dirHandle);
+    document.getElementById('reconnect-bar').classList.add('hidden');
+    updateFolderUI(dirHandle.name);
     await syncFromFolder();
+    // Сразу записываем текущие задачи из памяти в выбранную папку
+    for (const t of tasks) {
+      await writeTaskFile(t);
+    }
+    alert(`Папка «${dirHandle.name}» успешно привязана!`);
   } catch (e) {
     console.warn('Выбор папки отменен', e);
   }
@@ -58,7 +142,7 @@ async function selectFolder() {
 
 async function syncFromFolder() {
   if (!dirHandle) return;
-  const loaded =;
+  const loaded = [];
   for await (const entry of dirHandle.values()) {
     if (entry.kind === 'file' && entry.name.endsWith('.md') && entry.name.startsWith('task_')) {
       const file = await entry.getFile();
@@ -76,22 +160,25 @@ async function syncFromFolder() {
   }
 }
 
+async function writeTaskFile(task) {
+  if (!dirHandle) return;
+  try {
+    const fileHandle = await dirHandle.getFileHandle(`task_${task.id}.md`, { create: true });
+    const writable = await fileHandle.createWritable();
+    await writable.write(serializeTaskToMarkdown(task));
+    await writable.close();
+  } catch (e) {
+    console.error('Ошибка записи MD:', e);
+  }
+}
+
 async function saveTask(task) {
   if (!customCategories.includes(task.category)) {
     customCategories.push(task.category);
   }
   saveState();
-
-  if (dirHandle) {
-    try {
-      const fileHandle = await dirHandle.getFileHandle(`task_${task.id}.md`, { create: true });
-      const writable = await fileHandle.createWritable();
-      await writable.write(serializeTaskToMarkdown(task));
-      await writable.close();
-    } catch (e) {
-      console.error('Ошибка записи MD:', e);
-    }
-  }
+  await writeTaskFile(task);
+  scheduleTriggerNotification(task);
 }
 
 function serializeTaskToMarkdown(task) {
@@ -113,7 +200,7 @@ function parseSingleMarkdown(mdText, fileName = '') {
   const match = mdText.match(/^---\n([\s\S]*?)\n---\n\n?([\s\S]*)$/);
   if (!match) return null;
   const meta = {};
-  match.split('\n').forEach(line => {
+  match[1].split('\n').forEach(line => {
     const idx = line.indexOf(':');
     if (idx > -1) {
       const k = line.slice(0, idx).trim();
@@ -130,7 +217,7 @@ function parseSingleMarkdown(mdText, fileName = '') {
     completed: meta.completed === 'true',
     completedAt: meta.completedAt === 'null' || !meta.completedAt ? null : meta.completedAt,
     notified: meta.notified === 'true',
-    text: match.trim()
+    text: match[2].trim()
   };
 }
 
@@ -153,7 +240,7 @@ function exportBackup() {
 }
 
 function handleImportFile(e) {
-  const file = e.target.files;
+  const file = e.target.files[0];
   if (!file) return;
   const reader = new FileReader();
   reader.onload = (ev) => {
@@ -175,9 +262,8 @@ function handleImportFile(e) {
 
 async function applyImport(mode) {
   if (mode === 'replace') {
-    tasks = pendingImportTasks;
+    tasks = [...pendingImportTasks];
   } else {
-    // Дополнить: обновляем совпадающие ID, добавляем новые
     const existingIds = new Set(tasks.map(t => t.id));
     pendingImportTasks.forEach(imp => {
       if (!existingIds.has(imp.id)) {
@@ -192,10 +278,11 @@ async function applyImport(mode) {
     if (!customCategories.includes(t.category)) customCategories.push(t.category);
   });
   saveState();
-  for (const t of tasks) await saveTask(t);
+  for (const t of tasks) await writeTaskFile(t);
   document.getElementById('import-modal').classList.add('hidden');
-  closeDrawer();
+  document.getElementById('settings-screen').classList.add('hidden');
   renderAll();
+  alert('Задачи успешно импортированы!');
 }
 
 // --- УВЕДОМЛЕНИЯ И ПРОВЕРКА ПРОСРОЧКИ ---
@@ -226,27 +313,46 @@ function startTicker() {
   }, 1000);
 }
 
+// Планирование через Notification Triggers API (если поддерживается браузером)
+async function scheduleTriggerNotification(task) {
+  if (!swRegistration || !task.notifyAt || task.completed) return;
+  const triggerTime = new Date(task.notifyAt).getTime();
+  if (triggerTime <= Date.now()) return;
+
+  if ('showTrigger' in Notification.prototype && typeof TimestampTrigger !== 'undefined') {
+    try {
+      await swRegistration.showNotification(`⏰ [${task.category}] Напоминание`, {
+        body: task.text,
+        tag: `task-${task.id}`,
+        vibrate: [200, 100, 200],
+        showTrigger: new TimestampTrigger(triggerTime)
+      });
+    } catch (e) {
+      console.warn('TimestampTrigger error:', e);
+    }
+  }
+}
+
 function sendNotification(task) {
   if (Notification.permission !== 'granted') return;
   const opts = {
     body: `[${task.category}] ${task.text}`,
-    vibrate:,
+    vibrate: [200, 100, 200],
     tag: `task-${task.id}`
   };
   if (swRegistration) swRegistration.showNotification('⏰ Напоминание о задаче', opts);
   else new Notification('⏰ Напоминание о задаче', opts);
 }
 
-// Генерация ссылки для добавления в нативный Календарь Android (100% надежный будильник)
-function addToAndroidCalendar(id) {
+window.addToAndroidCalendar = function(id) {
   const task = tasks.find(t => t.id === id);
   if (!task || !task.notifyAt) return;
   const start = new Date(task.notifyAt);
   const end = task.endAt ? new Date(task.endAt) : new Date(start.getTime() + 30 * 60000);
-  const fmt = (d) => d.toISOString().replace(/[-:]/g, '').split('.') + 'Z';
+  const fmt = (d) => d.toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
   const url = `https://google.com{encodeURIComponent(task.text)}&dates=${fmt(start)}/${fmt(end)}&details=${encodeURIComponent('Категория: ' + task.category)}`;
   window.open(url, '_blank');
-}
+};
 
 // --- РЕНДЕРИНГ ---
 
@@ -262,7 +368,7 @@ function renderDrawer() {
   const completedCount = tasks.filter(t => t.completed).length;
 
   let html = `
-    <li class="drawer-item ${activeView === 'all' ? 'active' : ''}" onclick="switchView('all')">
+    <li class="drawer-item ${activeView === 'all' ? 'active' : ''}" data-view="all">
       <span>🏠 Все списки</span>
       ${activeTasks.length ? `<span class="drawer-badge">${activeTasks.length}</span>` : ''}
     </li>
@@ -271,7 +377,7 @@ function renderDrawer() {
   customCategories.forEach(cat => {
     const count = activeTasks.filter(t => t.category === cat).length;
     html += `
-      <li class="drawer-item ${activeView === cat ? 'active' : ''}" onclick="switchView('${escapeAttr(cat)}')">
+      <li class="drawer-item ${activeView === cat ? 'active' : ''}" data-view="${escapeAttr(cat)}">
         <span>📋 ${escapeHtml(cat)}</span>
         ${count ? `<span class="drawer-badge">${count}</span>` : ''}
       </li>
@@ -280,13 +386,22 @@ function renderDrawer() {
 
   html += `
     <div class="drawer-divider"></div>
-    <li class="drawer-item ${activeView === 'completed' ? 'active' : ''}" onclick="switchView('completed')">
+    <li class="drawer-item ${activeView === 'completed' ? 'active' : ''}" data-view="completed">
       <span>✅ Завершенные</span>
       ${completedCount ? `<span class="drawer-badge">${completedCount}</span>` : ''}
     </li>
   `;
 
   listEl.innerHTML = html;
+
+  // Навешиваем клики на пункты меню
+  listEl.querySelectorAll('.drawer-item').forEach(item => {
+    item.addEventListener('click', () => {
+      activeView = item.getAttribute('data-view');
+      closeDrawer();
+      renderAll();
+    });
+  });
 }
 
 function renderTodayBanner() {
@@ -314,7 +429,6 @@ function renderTasksList() {
     return activeView === 'all' || t.category === activeView;
   });
 
-  // Сортировка: задачи со временем идут первыми по дате, задачи без времени — в конце
   filtered.sort((a, b) => {
     if (activeView === 'completed') return new Date(b.completedAt) - new Date(a.completedAt);
     const timeA = a.notifyAt || a.endAt;
@@ -357,9 +471,9 @@ function renderTasksList() {
         </div>
         <div class="task-body">${escapeHtml(task.text)}</div>
         <div class="task-actions">
-          ${!task.completed && task.notifyAt ? `<button class="btn-sm btn-cal" onclick="addToAndroidCalendar('${task.id}')">📅 В календарь</button>` : ''}
-          ${!task.completed ? `<button class="btn-sm btn-edit" onclick="openTaskScreen('${task.id}')">✏️ Изм.</button>` : ''}
-          ${!task.completed ? `<button class="btn-sm btn-done" onclick="completeTask('${task.id}')">✓ Готово</button>` : ''}
+          ${!task.completed && task.notifyAt ? `<button type="button" class="btn-sm btn-cal" onclick="addToAndroidCalendar('${task.id}')">📅 В календарь</button>` : ''}
+          ${!task.completed ? `<button type="button" class="btn-sm btn-edit" onclick="openTaskScreen('${task.id}')">✏️ Изм.</button>` : ''}
+          ${!task.completed ? `<button type="button" class="btn-sm btn-done" onclick="completeTask('${task.id}')">✓ Готово</button>` : ''}
         </div>
       </div>
     `;
@@ -367,12 +481,6 @@ function renderTasksList() {
 }
 
 // --- НАВИГАЦИЯ И ФОРМА ---
-
-window.switchView = function(view) {
-  activeView = view;
-  closeDrawer();
-  renderAll();
-};
 
 function openDrawer() {
   document.getElementById('drawer').classList.add('open');
@@ -433,10 +541,32 @@ function setDurationMode(mode) {
 }
 
 function bindEvents() {
+  // Меню и шторка
   document.getElementById('btn-menu').addEventListener('click', openDrawer);
   document.getElementById('drawer-overlay').addEventListener('click', closeDrawer);
-  document.getElementById('btn-folder').addEventListener('click', selectFolder);
+  document.getElementById('btn-reconnect-folder').addEventListener('click', reconnectSavedFolder);
 
+  // Экран настроек и бэкапа
+  document.getElementById('btn-open-settings').addEventListener('click', () => {
+    closeDrawer();
+    document.getElementById('settings-screen').classList.remove('hidden');
+  });
+  document.getElementById('btn-close-settings').addEventListener('click', () => {
+    document.getElementById('settings-screen').classList.add('hidden');
+  });
+  document.getElementById('btn-select-folder').addEventListener('click', selectFolder);
+
+  document.getElementById('btn-test-notif').addEventListener('click', () => {
+    Notification.requestPermission().then(perm => {
+      if (perm === 'granted') {
+        sendNotification({ id: 'test', category: 'Тест', text: 'Уведомления работают!' });
+      } else {
+        alert('Разрешение на уведомления отклонено в настройках браузера.');
+      }
+    });
+  });
+
+  // Экран создания задачи
   document.getElementById('fab-add').addEventListener('click', () => openTaskScreen());
   document.getElementById('btn-close-screen').addEventListener('click', () => {
     document.getElementById('task-screen').classList.add('hidden');
@@ -451,7 +581,7 @@ function bindEvents() {
     btn.addEventListener('click', () => setDurationMode(btn.dataset.mode));
   });
 
-  // Добавление категории из шторки или экрана создания
+  // Добавление категории
   const addCategoryFlow = () => {
     const name = prompt('Введите название новой категории:');
     if (name && name.trim()) {
@@ -473,7 +603,7 @@ function bindEvents() {
   document.getElementById('btn-import-replace').addEventListener('click', () => applyImport('replace'));
   document.getElementById('btn-import-cancel').addEventListener('click', () => document.getElementById('import-modal').classList.add('hidden'));
 
-  // Сохранение формы
+  // Сохранение задачи
   document.getElementById('task-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const id = document.getElementById('task-id').value;
