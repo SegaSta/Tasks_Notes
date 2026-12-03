@@ -1,4 +1,4 @@
-const CACHE_NAME = 'md-tasker-v12';
+const CACHE_NAME = 'md-tasker-v14';
 const ASSETS = [
   './',
   './index.html',
@@ -23,6 +23,27 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   e.respondWith(
     fetch(e.request).catch(() => caches.match(e.request))
+  );
+});
+
+self.addEventListener('push', (e) => {
+  let payload = { title: 'MD Tasker', body: 'Напоминание о задаче', taskId: null };
+  if (e.data) {
+    try {
+      const parsed = e.data.json();
+      payload.title = parsed.title || payload.title;
+      payload.body = parsed.body || payload.body;
+      payload.taskId = parsed.taskId || null;
+    } catch (_) {
+      payload.body = e.data.text();
+    }
+  }
+  e.waitUntil(
+    self.registration.showNotification(payload.title, {
+      body: payload.body,
+      tag: payload.taskId ? `push-${payload.taskId}` : 'md-tasker-push',
+      data: { taskId: payload.taskId }
+    })
   );
 });
 

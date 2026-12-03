@@ -2,7 +2,7 @@
 <html lang="ru-RU">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, interactive-widget=resizes-content">
   <meta name="theme-color" content="#0d253f">
   <title>MD Tasker</title>
   <link rel="manifest" href="manifest.json">
@@ -14,11 +14,10 @@
       <div class="setup-icon">📁</div>
       <h2>Хранилище задач</h2>
       <p id="setup-desc" class="setup-desc">
-        Для работы приложения необходимо выбрать папку на телефоне, в которой будут создаваться и храниться ваши задачи в формате <code>.md</code>.
+        Выберите папку на телефоне, где будут храниться ваши задачи в формате <code>.md</code>.
       </p>
       <button type="button" id="btn-setup-pick" class="btn-primary full-width">Создать или выбрать папку</button>
-      <button type="button" id="btn-setup-reconnect" class="btn-success full-width hidden">Подключить папку: <span id="setup-folder-name"></span></button>
-      <button type="button" id="btn-setup-fallback" class="btn-link-muted hidden">Продолжить без папки (браузер не поддерживает)</button>
+      <button type="button" id="btn-setup-fallback" class="btn-link-muted hidden">Продолжить без папки</button>
     </div>
   </div>
 
@@ -45,10 +44,15 @@
     <button type="button" id="btn-menu" class="icon-btn" aria-label="Меню">☰</button>
     <h1 id="current-view-title">Все списки</h1>
     <div class="topbar-right">
-      <button type="button" id="btn-toggle-search" class="icon-btn-sm" aria-label="Поиск" title="Поиск по задачам">🔍</button>
+      <button type="button" id="btn-toggle-search" class="icon-btn-sm" aria-label="Поиск">🔍</button>
       <button type="button" id="btn-today-trophy" class="today-badge" title="Выполнено сегодня">🏆 <span id="today-count">0</span></button>
     </div>
   </header>
+
+  <div id="sync-banner" class="sync-banner hidden">
+    <span>📁 Папка <strong id="sync-folder-name"></strong></span>
+    <button type="button" id="btn-sync-reconnect" class="btn-sync-now">Синхронизировать</button>
+  </div>
 
   <div id="search-bar" class="search-bar hidden">
     <input type="search" id="search-input" placeholder="Поиск по тексту или категории..." autocomplete="off">
@@ -76,7 +80,7 @@
     <header class="topbar">
       <button type="button" id="btn-close-screen" class="icon-btn">←</button>
       <h2 id="screen-title">Новая задача</h2>
-      <div style="width: 36px;"></div>
+      <div style="width: 32px;"></div>
     </header>
 
     <form id="task-form" class="screen-body">
@@ -84,7 +88,7 @@
 
       <div id="completed-status-bar" class="completed-banner hidden">
         <span id="completed-status-text">✓ Задача выполнена</span>
-        <button type="button" id="btn-reopen-task" class="btn-reopen">Вернуть в работу</button>
+        <button type="button" id="btn-reopen-task" class="btn-reopen">Вернуть</button>
       </div>
 
       <div class="form-group">
@@ -94,26 +98,13 @@
 
       <div class="form-group">
         <div class="label-row">
-          <label>Дата и уведомление (необязательно)</label>
-          <button type="button" id="btn-clear-time" class="btn-link">Сбросить</button>
-        </div>
-        <div class="row">
-          <div class="col">
-            <input type="date" id="task-date" lang="ru-RU" class="native-picker">
-          </div>
-          <div class="col">
-            <input type="time" id="task-time" lang="ru-RU" class="native-picker">
-          </div>
-        </div>
-        <small class="field-hint">Если указать только дату без времени — задача будет на весь день</small>
-      </div>
-
-      <div class="form-group">
-        <div class="label-row">
-          <label>Длительность / Срок (необязательно)</label>
-          <div class="mode-switch">
-            <button type="button" class="mode-btn active" data-mode="duration">В минутах</button>
-            <button type="button" class="mode-btn" data-mode="deadline">До времени</button>
+          <label>Срок / Длительность</label>
+          <div class="row-compact">
+            <div class="mode-switch">
+              <button type="button" class="mode-btn active" data-mode="duration">Минуты</button>
+              <button type="button" class="mode-btn" data-mode="deadline">До даты</button>
+            </div>
+            <button type="button" id="btn-clear-deadline" class="btn-link">Сброс</button>
           </div>
         </div>
         <div id="duration-input-wrap">
@@ -121,15 +112,37 @@
         </div>
         <div id="deadline-input-wrap" class="hidden">
           <div class="row">
-            <div class="col"><input type="date" id="task-end-date" lang="ru-RU" class="native-picker"></div>
-            <div class="col"><input type="time" id="task-end-time" lang="ru-RU" class="native-picker"></div>
+            <div class="col">
+              <button type="button" id="btn-pick-end-date" class="picker-btn">📅 Дата срока</button>
+              <input type="hidden" id="task-end-date">
+            </div>
+            <div class="col">
+              <input type="time" id="task-end-time" class="native-picker">
+            </div>
           </div>
         </div>
 
         <div id="first-deadline-box" class="first-deadline-info hidden">
-          <span class="first-deadline-label">📌 Первый дедлайн (история):</span>
+          <span>📌 Первый дедлайн:</span>
           <strong id="first-deadline-value"></strong>
         </div>
+      </div>
+
+      <div class="form-group">
+        <div class="label-row">
+          <label>Дата и уведомление</label>
+          <button type="button" id="btn-clear-time" class="btn-link">Сброс</button>
+        </div>
+        <div class="row">
+          <div class="col">
+            <button type="button" id="btn-pick-date" class="picker-btn">📅 Выбрать дату</button>
+            <input type="hidden" id="task-date">
+          </div>
+          <div class="col">
+            <input type="time" id="task-time" class="native-picker">
+          </div>
+        </div>
+        <small class="field-hint">Дата без времени = задача на весь день</small>
       </div>
 
       <div class="form-group">
@@ -148,15 +161,12 @@
     <header class="topbar">
       <button type="button" id="btn-close-settings" class="icon-btn">←</button>
       <h2>Настройки и Бэкап</h2>
-      <div style="width: 36px;"></div>
+      <div style="width: 32px;"></div>
     </header>
 
     <div class="screen-body">
       <div class="settings-card">
         <h3>🔃 Сортировка задач</h3>
-        <p class="settings-desc">
-          Выберите порядок отображения активных задач в списках:
-        </p>
         <select id="setting-sort-mode">
           <option value="deadline">По сроку завершения (дедлайну)</option>
           <option value="notify">По времени уведомления</option>
@@ -166,32 +176,60 @@
       </div>
 
       <div class="settings-card">
-        <h3>📁 Хранение в Markdown на телефоне</h3>
-        <p class="settings-desc">
-          Папка в памяти смартфона, где каждая задача сохраняется как отдельный файл <code>.md</code>.
+        <h3>🔔 Фоновые уведомления (когда PWA закрыто)</h3>
+        <p style="font-size:0.78rem; color:var(--text-muted); margin-bottom:8px; line-height:1.35;">
+          Чтобы телефон просыпался при закрытом браузере, укажите секретное имя канала <code>ntfy.sh</code> (подпишитесь на него в приложении ntfy на Android):
         </p>
-        <div class="settings-status" id="settings-folder-status">Статус: папка не выбрана</div>
-        <button type="button" id="btn-select-folder" class="btn-primary full-width">Сменить папку на устройстве</button>
+        <input type="text" id="setting-ntfy-topic" placeholder="Например: mdtasker_my_secret_123" style="margin-bottom:8px;">
+        <button type="button" id="btn-test-notif" class="btn-outline-full full-width">Проверить уведомление сейчас</button>
       </div>
 
       <div class="settings-card">
-        <h3>💾 Резервное копирование (единый файл)</h3>
-        <p class="settings-desc">
-          Выгрузите все активные и завершенные задачи в один <code>.md</code> файл или восстановите их с выбором режима слияния.
-        </p>
+        <h3>📁 Хранение в Markdown на телефоне</h3>
+        <div class="settings-status" id="settings-folder-status">Статус: папка не выбрана</div>
+        <button type="button" id="btn-select-folder" class="btn-primary full-width">Выбрать / сменить папку</button>
+      </div>
+
+      <div class="settings-card">
+        <h3>💾 Резервное копирование</h3>
         <div class="settings-actions-col">
           <button type="button" id="btn-export" class="btn-primary full-width">📤 Экспортировать всё в один файл</button>
           <button type="button" id="btn-import" class="btn-outline-full full-width">📥 Импортировать из файла бэкапа</button>
         </div>
         <input type="file" id="import-file-input" accept=".md,.txt,.json" class="hidden">
       </div>
+    </div>
+  </div>
 
-      <div class="settings-card">
-        <h3>🔔 Уведомления Android</h3>
-        <p class="settings-desc">
-          Проверьте, выданы ли приложению системные права на отправку уведомлений.
-        </p>
-        <button type="button" id="btn-test-notif" class="btn-outline-full full-width">Проверить уведомление сейчас</button>
+  <div id="calendar-modal" class="modal hidden">
+    <div class="modal-content cal-modal">
+      <div class="cal-header">
+        <button type="button" id="cal-prev-month" class="icon-btn-sm">◀</button>
+        <strong id="cal-month-title">Декабрь 2026</strong>
+        <button type="button" id="cal-next-month" class="icon-btn-sm">▶</button>
+      </div>
+      <div class="cal-weekdays">
+        <span>Пн</span><span>Вт</span><span>Ср</span><span>Чт</span><span>Пт</span><span class="wknd">Сб</span><span class="wknd">Вс</span>
+      </div>
+      <div id="cal-days-grid" class="cal-days-grid"></div>
+      <div class="cal-quick-actions">
+        <button type="button" id="cal-btn-today" class="btn-sm-cal">Сегодня</button>
+        <button type="button" id="cal-btn-tomorrow" class="btn-sm-cal">Завтра</button>
+        <button type="button" id="cal-btn-clear" class="btn-sm-cal danger">Очистить</button>
+        <button type="button" id="cal-btn-close" class="btn-sm-cal">Закрыть</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="unsaved-modal" class="modal hidden">
+    <div class="modal-content">
+      <h3>Выйти без сохранения?</h3>
+      <p style="font-size: 0.88rem; color: var(--text-muted); margin: 8px 0 16px;">
+        Внесенные изменения в задаче не будут сохранены.
+      </p>
+      <div class="row">
+        <button type="button" id="btn-unsaved-exit" class="btn-danger col">Выход</button>
+        <button type="button" id="btn-unsaved-stay" class="btn-primary col">Остаться</button>
       </div>
     </div>
   </div>
@@ -199,7 +237,7 @@
   <div id="import-modal" class="modal hidden">
     <div class="modal-content">
       <h3>Восстановление из бэкапа</h3>
-      <p style="font-size: 0.9rem; color: var(--text-muted); margin: 10px 0 16px;">
+      <p style="font-size: 0.88rem; color: var(--text-muted); margin: 8px 0 14px;">
         Найдено задач в файле: <strong id="import-count" style="color: #fff;">0</strong>. Как их загрузить?
       </p>
       <div class="modal-col-actions">
