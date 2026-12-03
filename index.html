@@ -9,7 +9,6 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <!-- Стартовый экран выбора папки (показывается только если папка не подключена) -->
   <div id="setup-overlay" class="setup-overlay hidden">
     <div class="setup-card">
       <div class="setup-icon">📁</div>
@@ -23,10 +22,8 @@
     </div>
   </div>
 
-  <!-- Затемнение фона -->
   <div id="drawer-overlay" class="drawer-overlay hidden"></div>
 
-  <!-- Боковая шторка навигации -->
   <aside id="drawer" class="drawer">
     <div class="drawer-header">
       <div class="app-logo">✓</div>
@@ -44,18 +41,11 @@
     </ul>
   </aside>
 
-  <!-- Главный экран -->
   <header class="topbar">
     <button type="button" id="btn-menu" class="icon-btn" aria-label="Меню">☰</button>
     <h1 id="current-view-title">Все списки</h1>
-    <div class="today-badge" title="Выполнено сегодня">🏆 <span id="today-count">0</span></div>
+    <button type="button" id="btn-today-trophy" class="today-badge" title="Выполнено сегодня">🏆 <span id="today-count">0</span></button>
   </header>
-
-  <!-- Плашка мотивации за сегодня -->
-  <details class="today-banner">
-    <summary>Сегодня выполнено задач: <strong id="today-count-text">0</strong> (нажмите для просмотра)</summary>
-    <ul id="today-list" class="today-mini-list"></ul>
-  </details>
 
   <main>
     <div id="tasks-container" class="tasks-list"></div>
@@ -63,7 +53,17 @@
 
   <button type="button" id="fab-add" class="fab" aria-label="Добавить задачу">+</button>
 
-  <!-- Полноэкранная страница создания / редактирования / просмотра задачи -->
+  <div id="today-modal" class="modal hidden">
+    <div class="modal-content">
+      <div class="modal-header-row">
+        <h3>🏆 Выполнено сегодня (<span id="today-modal-count">0</span>)</h3>
+        <button type="button" id="btn-close-today" class="icon-btn-sm">✕</button>
+      </div>
+      <p class="today-modal-hint">Нажмите на задачу, чтобы открыть её подробно:</p>
+      <ul id="today-modal-list" class="today-clickable-list"></ul>
+    </div>
+  </div>
+
   <div id="task-screen" class="fullscreen-page hidden">
     <header class="topbar">
       <button type="button" id="btn-close-screen" class="icon-btn">←</button>
@@ -74,22 +74,19 @@
     <form id="task-form" class="screen-body">
       <input type="hidden" id="task-id">
 
-      <!-- Баннер статуса для завершенных задач -->
       <div id="completed-status-bar" class="completed-banner hidden">
         <span id="completed-status-text">✓ Задача выполнена</span>
         <button type="button" id="btn-reopen-task" class="btn-reopen">Вернуть в работу</button>
       </div>
 
-      <!-- 1. Авторастягивающийся текст задачи -->
       <div class="form-group">
         <label>Что нужно сделать?</label>
         <textarea id="task-text" class="auto-grow" rows="3" placeholder="Введите текст задачи или заметки..." required></textarea>
       </div>
 
-      <!-- 2. Уведомление (необязательно) -->
       <div class="form-group">
         <div class="label-row">
-          <label>Уведомление (необязательно)</label>
+          <label>Дата и уведомление (необязательно)</label>
           <button type="button" id="btn-clear-time" class="btn-link">Сбросить</button>
         </div>
         <div class="row">
@@ -100,9 +97,9 @@
             <input type="time" id="task-time" class="native-picker">
           </div>
         </div>
+        <small class="field-hint">Если указать только дату без времени — задача будет на весь день</small>
       </div>
 
-      <!-- 3. Длительность или срок завершения (необязательно) -->
       <div class="form-group">
         <div class="label-row">
           <label>Длительность / Срок (необязательно)</label>
@@ -120,9 +117,13 @@
             <div class="col"><input type="time" id="task-end-time" class="native-picker"></div>
           </div>
         </div>
+
+        <div id="first-deadline-box" class="first-deadline-info hidden">
+          <span class="first-deadline-label">📌 Первый дедлайн (история):</span>
+          <strong id="first-deadline-value"></strong>
+        </div>
       </div>
 
-      <!-- 4. Категория в самом конце -->
       <div class="form-group">
         <label>Список (категория)</label>
         <div class="row align-center">
@@ -131,12 +132,10 @@
         </div>
       </div>
 
-      <!-- 5. Кнопка сохранения сразу под всеми блоками -->
       <button type="submit" id="btn-save-task" class="btn-primary full-width btn-save-flow">✓ Сохранить задачу</button>
     </form>
   </div>
 
-  <!-- Полноэкранный раздел: Настройки, Папка .md и Бэкапы -->
   <div id="settings-screen" class="fullscreen-page hidden">
     <header class="topbar">
       <button type="button" id="btn-close-settings" class="icon-btn">←</button>
@@ -176,7 +175,6 @@
     </div>
   </div>
 
-  <!-- Модалка выбора режима импорта бэкапа -->
   <div id="import-modal" class="modal hidden">
     <div class="modal-content">
       <h3>Восстановление из бэкапа</h3>

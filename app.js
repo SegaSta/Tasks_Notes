@@ -14,17 +14,33 @@ document.addEventListener('DOMContentLoaded', async () => {
   await initServiceWorker();
   requestNotificationPermission();
   await initFolderGate();
+  checkUrlTaskParam();
   startTicker();
 });
 
 async function initServiceWorker() {
   if ('serviceWorker' in navigator) {
     try {
-      swRegistration = await navigator.serviceWorker.register('./sw.js?v=7');
+      swRegistration = await navigator.serviceWorker.register('./sw.js?v=10');
       await swRegistration.update();
+
+      navigator.serviceWorker.addEventListener('message', (event) => {
+        if (event.data && event.data.type === 'OPEN_TASK' && event.data.taskId) {
+          openTaskScreen(event.data.taskId);
+        }
+      });
     } catch (e) {
       console.warn('SW registration failed:', e);
     }
+  }
+}
+
+function checkUrlTaskParam() {
+  const params = new URLSearchParams(window.location.search);
+  const taskId = params.get('openTask');
+  if (taskId) {
+    openTaskScreen(taskId);
+    window.history.replaceState({}, document.title, window.location.pathname);
   }
 }
 
@@ -33,8 +49,6 @@ function requestNotificationPermission() {
     Notification.requestPermission();
   }
 }
-
-// --- ПРОВЕРКА ПОДКЛЮЧЕНИЯ ПАПКИ ПРИ СТАРТЕ ---
 
 async function initFolderGate() {
   const overlay = document.getElementById('setup-overlay');
@@ -126,8 +140,6 @@ function updateFolderUI(folderName) {
   document.getElementById('settings-folder-status').textContent = `Статус: подключена папка «${folderName}»`;
 }
 
-// --- ХРАНЕНИЕ ДАННЫХ И MARKDOWN ---
-
 function loadState() {
   try {
     const savedTasks = localStorage.getItem('md_tasks_v2');
@@ -184,6 +196,40 @@ async function syncFromFolder() {
   }
 }
 
+function getTaskDeadlineDate(task) {
+  if (task.endAt) {
+    return task.endAt.includes('T') ? new Date(task.endAt) : new Date(`${task.endAt}T23:59:59`);
+  }
+  if (task.allDayDate) {
+    return new Date(`${task.allDayDate}T23:59:59`);
+  }
+  return null;
+}
+
+function isTaskOverdue(task, now = new Date()) {
+  if (task.completed) return false;
+  const deadline = getTaskDeadlineDate(task);
+  return deadline ? now > deadline : false;
+}
+
+function computeCurrentDeadlineToken(endAt, allDayDate) {
+  if (endAt) return endAt;
+  if (allDayDate) return allDayDate;
+  return null;
+}
+
+function formatFirstDeadlineDisplay(token) {
+  if (!token) return '';
+  if (token.includes('T')) {
+    return formatDate(new Date(token));
+  }
+  const parts = token.split('-');
+  if (parts.length === 3) {
+    return `${parts.at(2)}.${parts.at(1)}.${parts.at(0)} (весь день)`;
+  }
+  return token;
+}
+
 async function writeTaskFile(task) {
   if (!dirHandle) return;
   try {
@@ -206,11 +252,15 @@ async function saveTask(task) {
 }
 
 function serializeTaskToMarkdown(task) {
+  const overdueNow = isTaskOverdue(task);
   return `---
 id: ${task.id}
 category: "${task.category.replace(/"/g, '\\"')}"
+allDayDate: ${task.allDayDate ? `"${task.allDayDate}"` : 'null'}
 notifyAt: ${task.notifyAt ? `"${task.notifyAt}"` : 'null'}
 endAt: ${task.endAt ? `"${task.endAt}"` : 'null'}
+firstDeadline: ${task.firstDeadline ? `"${task.firstDeadline}"` : 'null'}
+overdue: ${overdueNow}
 completed: ${task.completed}
 completedAt: ${task.completedAt ? `"${task.completedAt}"` : 'null'}
 notified: ${task.notified}
@@ -236,11 +286,19 @@ function parseSingleMarkdown(mdText, fileName = '') {
       meta[k] = v;
     }
   });
+  const parsedEndAt = meta.endAt === 'null' || !meta.endAt ? null : meta.endAt;
+  const parsedAllDay = meta.allDayDate === 'null' || !meta.allDayDate ? null : meta.allDayDate;
+  const parsedFirst = meta.firstDeadline === 'null' || !meta.firstDeadline
+    ? computeCurrentDeadlineToken(parsedEndAt, parsedAllDay)
+    : meta.firstDeadline;
+
   return {
     id: meta.id || fileName.replace('task_', '').replace('.md', '') || Date.now().toString(),
     category: meta.category || 'Default',
+    allDayDate: parsedAllDay,
     notifyAt: meta.notifyAt === 'null' || !meta.notifyAt ? null : meta.notifyAt,
-    endAt: meta.endAt === 'null' || !meta.endAt ? null : meta.endAt,
+    endAt: parsedEndAt,
+    firstDeadline: parsedFirst,
     completed: meta.completed === 'true',
     completedAt: meta.completedAt === 'null' || !meta.completedAt ? null : meta.completedAt,
     notified: meta.notified === 'true',
@@ -248,8 +306,6 @@ function parseSingleMarkdown(mdText, fileName = '') {
     text: rawBody.trim()
   };
 }
-
-// --- БЭКАП (ЭКСПОРТ / ИМПОРТ В ОДИН ФАЙЛ) ---
 
 function exportBackup() {
   if (tasks.length === 0) {
@@ -313,8 +369,6 @@ async function applyImport(mode) {
   alert('Задачи успешно импортированы!');
 }
 
-// --- УВЕДОМЛЕНИЯ (БЕЗ КАТЕГОРИИ И ШАБЛОННОГО ЗАГОЛОВКА + ПРОСРОЧКА) ---
-
 function startTicker() {
   setInterval(() => {
     const now = new Date();
@@ -330,7 +384,7 @@ function startTicker() {
         needRender = true;
       }
 
-      const isOverdueNow = task.endAt ? now > new Date(task.endAt) : false;
+      const isOverdueNow = isTaskOverdue(task, now);
       if (isOverdueNow && !task.overdueNotified) {
         task.overdueNotified = true;
         sendNotification(task, true);
@@ -375,20 +429,23 @@ async function scheduleTriggerNotifications(task) {
         await swRegistration.showNotification(title, {
           body,
           tag: `task-start-${task.id}`,
+          data: { taskId: task.id },
           showTrigger: new TimestampTrigger(tStart)
         });
       } catch (e) {}
     }
   }
 
-  if (task.endAt && !task.overdueNotified) {
-    const tEnd = new Date(task.endAt).getTime();
+  const deadline = getTaskDeadlineDate(task);
+  if (deadline && !task.overdueNotified) {
+    const tEnd = deadline.getTime();
     if (tEnd > Date.now()) {
       const { title, body } = buildNotificationPayload(task, true);
       try {
         await swRegistration.showNotification(title, {
           body,
           tag: `task-overdue-${task.id}`,
+          data: { taskId: task.id },
           showTrigger: new TimestampTrigger(tEnd)
         });
       } catch (e) {}
@@ -401,17 +458,23 @@ function sendNotification(task, isOverdue = false) {
   const { title, body } = buildNotificationPayload(task, isOverdue);
   const opts = {
     body,
-    tag: isOverdue ? `task-overdue-${task.id}` : `task-start-${task.id}`
+    tag: isOverdue ? `task-overdue-${task.id}` : `task-start-${task.id}`,
+    data: { taskId: task.id }
   };
-  if (swRegistration) swRegistration.showNotification(title, opts);
-  else new Notification(title, opts);
+  if (swRegistration) {
+    swRegistration.showNotification(title, opts);
+  } else {
+    const n = new Notification(title, opts);
+    n.onclick = () => {
+      window.focus();
+      openTaskScreen(task.id);
+    };
+  }
 }
-
-// --- РЕНДЕРИНГ ---
 
 function renderAll() {
   renderDrawer();
-  renderTodayBanner();
+  renderTodayTrophy();
   renderTasksList();
 }
 
@@ -456,15 +519,33 @@ function renderDrawer() {
   });
 }
 
-function renderTodayBanner() {
+function renderTodayTrophy() {
   const todayStr = new Date().toISOString().slice(0, 10);
   const doneToday = tasks.filter(t => t.completed && t.completedAt && t.completedAt.startsWith(todayStr));
   document.getElementById('today-count').textContent = doneToday.length;
-  document.getElementById('today-count-text').textContent = doneToday.length;
-  document.getElementById('today-list').innerHTML = doneToday.length
-    ? doneToday.map(t => `<li><strong>[${escapeHtml(t.category)}]</strong> ${escapeHtml(t.text)}</li>`).join('')
-    : '<li style="list-style:none; opacity:0.6;">Сегодня пока нет завершенных задач.</li>';
+  document.getElementById('today-modal-count').textContent = doneToday.length;
+
+  const listEl = document.getElementById('today-modal-list');
+  if (doneToday.length === 0) {
+    listEl.innerHTML = '<li style="color:var(--text-muted); font-size:0.9rem; text-align:center; padding:16px 0;">Сегодня пока нет завершенных задач.</li>';
+    return;
+  }
+
+  listEl.innerHTML = doneToday.map(t => {
+    const firstLine = t.text.split('\n').map(l => l.trim()).filter(Boolean).at(0) || t.text;
+    return `
+      <li class="today-clickable-item" onclick="openTodayTaskDetail('${t.id}')">
+        <span class="today-item-check">✓</span>
+        <span class="today-item-title">${escapeHtml(firstLine)}</span>
+      </li>
+    `;
+  }).join('');
 }
+
+window.openTodayTaskDetail = function(id) {
+  document.getElementById('today-modal').classList.add('hidden');
+  openTaskScreen(id);
+};
 
 function renderTasksList() {
   const container = document.getElementById('tasks-container');
@@ -483,11 +564,11 @@ function renderTasksList() {
 
   filtered.sort((a, b) => {
     if (activeView === 'completed') return new Date(b.completedAt) - new Date(a.completedAt);
-    const timeA = a.notifyAt || a.endAt;
-    const timeB = b.notifyAt || b.endAt;
-    if (timeA && timeB) return new Date(timeA) - new Date(timeB);
-    if (timeA && !timeB) return -1;
-    if (!timeA && timeB) return 1;
+    const exactA = a.notifyAt || (a.endAt && a.endAt.includes('T') ? a.endAt : null);
+    const exactB = b.notifyAt || (b.endAt && b.endAt.includes('T') ? b.endAt : null);
+    if (exactA && exactB) return new Date(exactA) - new Date(exactB);
+    if (exactA && !exactB) return -1;
+    if (!exactA && exactB) return 1;
     return Number(a.id) - Number(b.id);
   });
 
@@ -497,22 +578,29 @@ function renderTasksList() {
   }
 
   container.innerHTML = filtered.map(task => {
-    const isOverdue = !task.completed && task.endAt && now > new Date(task.endAt);
-    let statusClass = task.completed ? 'completed' : (isOverdue ? 'overdue' : '');
+    const overdue = isTaskOverdue(task, now);
+    const deadline = getTaskDeadlineDate(task);
+    let statusClass = task.completed ? 'completed' : (overdue ? 'overdue' : '');
     let statusText = '';
 
     if (task.completed) {
       statusText = `✓ Выполнено ${formatDate(new Date(task.completedAt))}`;
-    } else if (isOverdue) {
-      statusText = `🔥 ПРОСРОЧЕНА (до ${formatDate(new Date(task.endAt))})`;
+    } else if (overdue) {
+      statusText = task.allDayDate && !task.endAt
+        ? `🔥 ПРОСРОЧЕНА (была на ${formatShortDate(task.allDayDate)})`
+        : `🔥 ПРОСРОЧЕНА (до ${formatDate(deadline)})`;
     } else if (task.notifyAt && task.endAt) {
-      statusText = `⏰ ${formatDate(new Date(task.notifyAt))} → ${formatDate(new Date(task.endAt))}`;
+      statusText = `⏰ ${formatDate(new Date(task.notifyAt))} → ${formatDate(deadline)}`;
     } else if (task.notifyAt) {
       statusText = `⏰ ${formatDate(new Date(task.notifyAt))}`;
+    } else if (task.allDayDate && task.endAt) {
+      statusText = `📅 Весь день (${formatShortDate(task.allDayDate)}) • до ${formatDate(deadline)}`;
+    } else if (task.allDayDate) {
+      statusText = `📅 Весь день (${formatShortDate(task.allDayDate)})`;
     } else if (task.endAt) {
-      statusText = `⏳ Срок до ${formatDate(new Date(task.endAt))}`;
+      statusText = `⏳ Срок до ${formatDate(deadline)}`;
     } else {
-      statusText = 'Без срока';
+      statusText = 'Весь день / Без срока';
     }
 
     return `
@@ -532,14 +620,10 @@ function renderTasksList() {
   }).join('');
 }
 
-// --- АВТОРАСТЯГИВАНИЕ TEXTAREA ---
-
 function autoResizeTextarea(el) {
   el.style.height = 'auto';
   el.style.height = el.scrollHeight + 'px';
 }
-
-// --- НАВИГАЦИЯ И ФОРМА ---
 
 function openDrawer() {
   document.getElementById('drawer').classList.add('open');
@@ -562,9 +646,13 @@ window.openTaskScreen = function(editId = null) {
   const form = document.getElementById('task-form');
   const textEl = document.getElementById('task-text');
   const completedBar = document.getElementById('completed-status-bar');
+  const firstDeadlineBox = document.getElementById('first-deadline-box');
+  const firstDeadlineVal = document.getElementById('first-deadline-value');
+
   form.reset();
   document.getElementById('task-id').value = '';
   completedBar.classList.add('hidden');
+  firstDeadlineBox.classList.add('hidden');
   setDurationMode('duration');
 
   if (editId) {
@@ -584,12 +672,24 @@ window.openTaskScreen = function(editId = null) {
       const parts = task.notifyAt.split('T');
       document.getElementById('task-date').value = parts.at(0) || '';
       document.getElementById('task-time').value = (parts.at(1) || '').slice(0, 5);
+    } else if (task.allDayDate) {
+      document.getElementById('task-date').value = task.allDayDate;
+      document.getElementById('task-time').value = '';
     }
+
     if (task.endAt) {
       setDurationMode('deadline');
       const endParts = task.endAt.split('T');
       document.getElementById('task-end-date').value = endParts.at(0) || '';
       document.getElementById('task-end-time').value = (endParts.at(1) || '').slice(0, 5);
+    }
+
+    const initialToken = task.firstDeadline || computeCurrentDeadlineToken(task.endAt, task.allDayDate);
+    if (initialToken) {
+      const currentToken = computeCurrentDeadlineToken(task.endAt, task.allDayDate);
+      const isMoved = currentToken && currentToken !== initialToken;
+      firstDeadlineVal.textContent = formatFirstDeadlineDisplay(initialToken) + (isMoved ? ' (перенесено)' : '');
+      firstDeadlineBox.classList.remove('hidden');
     }
   } else {
     document.getElementById('screen-title').textContent = 'Новая задача';
@@ -613,6 +713,17 @@ function bindEvents() {
   document.getElementById('btn-setup-reconnect').addEventListener('click', reconnectSavedFolder);
   document.getElementById('btn-setup-fallback').addEventListener('click', () => {
     document.getElementById('setup-overlay').classList.add('hidden');
+  });
+
+  document.getElementById('btn-today-trophy').addEventListener('click', () => {
+    renderTodayTrophy();
+    document.getElementById('today-modal').classList.remove('hidden');
+  });
+  document.getElementById('btn-close-today').addEventListener('click', () => {
+    document.getElementById('today-modal').classList.add('hidden');
+  });
+  document.getElementById('today-modal').addEventListener('click', (e) => {
+    if (e.target.id === 'today-modal') document.getElementById('today-modal').classList.add('hidden');
   });
 
   const textEl = document.getElementById('task-text');
@@ -690,16 +801,26 @@ function bindEvents() {
 
     const dVal = document.getElementById('task-date').value;
     const tVal = document.getElementById('task-time').value;
+    const todayLocal = getLocalTodayStr();
+
     let notifyAt = null;
-    if (dVal && tVal) notifyAt = `${dVal}T${tVal}`;
-    else if (dVal) notifyAt = `${dVal}T09:00`;
-    else if (tVal) notifyAt = `${new Date().toISOString().slice(0, 10)}T${tVal}`;
+    let allDayDate = null;
+
+    if (dVal && tVal) {
+      notifyAt = `${dVal}T${tVal}`;
+    } else if (dVal && !tVal) {
+      allDayDate = dVal;
+    } else if (!dVal && tVal) {
+      notifyAt = `${todayLocal}T${tVal}`;
+    }
 
     let endAt = null;
     if (durationMode === 'duration') {
       const mins = parseInt(document.getElementById('task-duration').value, 10);
       if (mins > 0) {
-        const baseTime = notifyAt ? new Date(notifyAt) : new Date();
+        const baseTime = notifyAt
+          ? new Date(notifyAt)
+          : (allDayDate ? new Date(`${allDayDate}T00:00`) : new Date());
         const endObj = new Date(baseTime.getTime() + mins * 60000);
         endObj.setMinutes(endObj.getMinutes() - endObj.getTimezoneOffset());
         endAt = endObj.toISOString().slice(0, 16);
@@ -709,18 +830,25 @@ function bindEvents() {
       const et = document.getElementById('task-end-time').value;
       if (ed && et) endAt = `${ed}T${et}`;
       else if (ed) endAt = `${ed}T23:59`;
-      else if (et) endAt = `${(dVal || new Date().toISOString().slice(0, 10))}T${et}`;
+      else if (et) endAt = `${(dVal || todayLocal)}T${et}`;
     }
+
+    const now = new Date();
+    const newDeadlineToken = computeCurrentDeadlineToken(endAt, allDayDate);
 
     if (id) {
       const task = tasks.find(t => t.id === id);
       if (task) {
         task.text = text;
         task.category = category;
+        task.allDayDate = allDayDate;
         task.notifyAt = notifyAt;
         task.endAt = endAt;
-        task.notified = notifyAt ? new Date(notifyAt) <= new Date() : false;
-        task.overdueNotified = endAt ? new Date(endAt) <= new Date() : false;
+        if (!task.firstDeadline && newDeadlineToken) {
+          task.firstDeadline = newDeadlineToken;
+        }
+        task.notified = notifyAt ? new Date(notifyAt) <= now : false;
+        task.overdueNotified = isTaskOverdue(task, now);
         await saveTask(task);
       }
     } else {
@@ -728,13 +856,16 @@ function bindEvents() {
         id: Date.now().toString(),
         text,
         category,
+        allDayDate,
         notifyAt,
         endAt,
+        firstDeadline: newDeadlineToken,
         completed: false,
         completedAt: null,
-        notified: false,
+        notified: notifyAt ? new Date(notifyAt) <= now : false,
         overdueNotified: false
       };
+      newTask.overdueNotified = isTaskOverdue(newTask, now);
       tasks.push(newTask);
       await saveTask(newTask);
     }
@@ -754,8 +885,20 @@ window.toggleTaskComplete = async function(id, forceState = null) {
   renderAll();
 };
 
+function getLocalTodayStr() {
+  const d = new Date();
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+  return d.toISOString().slice(0, 10);
+}
+
 function formatDate(d) {
   return d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
+
+function formatShortDate(yyyyMmDd) {
+  const parts = yyyyMmDd.split('-');
+  if (parts.length < 3) return yyyyMmDd;
+  return `${parts.at(2)}.${parts.at(1)}`;
 }
 
 function escapeHtml(str) {

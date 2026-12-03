@@ -1,4 +1,4 @@
-const CACHE_NAME = 'md-tasker-v7';
+const CACHE_NAME = 'md-tasker-v10';
 const ASSETS = [
   './',
   './index.html',
@@ -28,10 +28,21 @@ self.addEventListener('fetch', (e) => {
 
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
+  const taskId = e.notification.data ? e.notification.data.taskId : null;
+
   e.waitUntil(
-    clients.matchAll({ type: 'window' }).then((clientList) => {
-      if (clientList.length > 0) return clientList.at(0).focus();
-      return clients.openWindow('./index.html');
+    clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        if ('focus' in client) {
+          client.focus();
+          if (taskId) {
+            client.postMessage({ type: 'OPEN_TASK', taskId });
+          }
+          return;
+        }
+      }
+      const targetUrl = taskId ? `./index.html?openTask=${encodeURIComponent(taskId)}` : './index.html';
+      return clients.openWindow(targetUrl);
     })
   );
 });
