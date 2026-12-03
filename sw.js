@@ -1,4 +1,4 @@
-const CACHE_NAME = 'md-tasker-v10';
+const CACHE_NAME = 'md-tasker-v12';
 const ASSETS = [
   './',
   './index.html',

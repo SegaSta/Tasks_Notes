@@ -2,6 +2,8 @@ let tasks = new Array();
 let customCategories = ['Default', 'Личное', 'Покупки', 'Работа'];
 let activeView = 'all';
 let durationMode = 'duration';
+let sortMode = 'deadline';
+let searchQuery = '';
 let dirHandle = null;
 let savedDirHandle = null;
 let swRegistration = null;
@@ -21,7 +23,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 async function initServiceWorker() {
   if ('serviceWorker' in navigator) {
     try {
-      swRegistration = await navigator.serviceWorker.register('./sw.js?v=10');
+      swRegistration = await navigator.serviceWorker.register('./sw.js?v=12');
       await swRegistration.update();
 
       navigator.serviceWorker.addEventListener('message', (event) => {
@@ -144,17 +146,22 @@ function loadState() {
   try {
     const savedTasks = localStorage.getItem('md_tasks_v2');
     const savedCats = localStorage.getItem('md_cats_v2');
+    const savedSort = localStorage.getItem('md_sort_mode');
     if (savedTasks) tasks = JSON.parse(savedTasks);
     if (savedCats) customCategories = JSON.parse(savedCats);
+    if (savedSort) sortMode = savedSort;
   } catch (e) {
     tasks = new Array();
   }
   if (!customCategories.includes('Default')) customCategories.unshift('Default');
+  const sortSelect = document.getElementById('setting-sort-mode');
+  if (sortSelect) sortSelect.value = sortMode;
 }
 
 function saveState() {
   localStorage.setItem('md_tasks_v2', JSON.stringify(tasks));
   localStorage.setItem('md_cats_v2', JSON.stringify(customCategories));
+  localStorage.setItem('md_sort_mode', sortMode);
 }
 
 async function selectFolder() {
@@ -218,16 +225,97 @@ function computeCurrentDeadlineToken(endAt, allDayDate) {
   return null;
 }
 
-function formatFirstDeadlineDisplay(token) {
+// --- ФОРМАТИРОВАНИЕ ДАТ: Сегодня, Завтра, Вчера, Вт, 2 дек, 14:30 ---
+
+function getStartOfDay(dateObj) {
+  return new Date(dateObj.getFullYear(), dateObj.getMonth(), dateObj.getDate());
+}
+
+function getRelativeDayName(targetDate, now = new Date()) {
+  const startTarget = getStartOfDay(targetDate);
+  const startToday = getStartOfDay(now);
+  const diffDays = Math.round((startTarget - startToday) / 86400000);
+
+  if (diffDays === 0) return 'Сегодня';
+  if (diffDays === 1) return 'Завтра';
+  if (diffDays === -1) return 'Вчера';
+  return null;
+}
+
+function formatHumanDateTime(dateObj, includeTime = true) {
+  if (!dateObj || isNaN(dateObj.getTime())) return '';
+  const rel = getRelativeDayName(dateObj);
+  const timePart = dateObj.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+
+  if (rel) {
+    return includeTime ? `${rel}, ${timePart}` : rel;
+  }
+
+  const weekdays = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
+  const months = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
+  const wd = weekdays.at(dateObj.getDay());
+  const day = dateObj.getDate();
+  const mon = months.at(dateObj.getMonth());
+
+  return includeTime ? `${wd}, ${day} ${mon}, ${timePart}` : `${wd}, ${day} ${mon}`;
+}
+
+function formatTokenDisplay(token) {
   if (!token) return '';
   if (token.includes('T')) {
-    return formatDate(new Date(token));
+    return formatHumanDateTime(new Date(token), true);
   }
-  const parts = token.split('-');
-  if (parts.length === 3) {
-    return `${parts.at(2)}.${parts.at(1)}.${parts.at(0)} (весь день)`;
+  const d = new Date(`${token}T00:00:00`);
+  return `${formatHumanDateTime(d, false)} (весь день)`;
+}
+
+// Определение группы разделителя для активной задачи
+function getTaskSectionInfo(task, now = new Date()) {
+  const overdue = isTaskOverdue(task, now);
+  if (overdue) {
+    return { key: 'overdue', title: 'Просрочено', order: 0, isOverdue: true };
   }
-  return token;
+
+  // Опорная дата задачи для группировки (в зависимости от выбранной сортировки или наличия срока)
+  let refDate = null;
+  if (sortMode === 'notify' && task.notifyAt) {
+    refDate = new Date(task.notifyAt);
+  } else {
+    refDate = getTaskDeadlineDate(task) || (task.notifyAt ? new Date(task.notifyAt) : null);
+  }
+
+  if (!refDate) {
+    return { key: 'nodate', title: 'Без срока', order: 6, isOverdue: false };
+  }
+
+  const startToday = getStartOfDay(now);
+  const startTarget = getStartOfDay(refDate);
+  const diffDays = Math.round((startTarget - startToday) / 86400000);
+
+  if (diffDays <= 0) {
+    return { key: 'today', title: 'Сегодня', order: 1, isOverdue: false };
+  }
+  if (diffDays === 1) {
+    return { key: 'tomorrow', title: 'Завтра', order: 2, isOverdue: false };
+  }
+
+  // Вычисляем конец текущей недели (воскресенье 23:59:59) и следующей недели
+  const dayOfWeek = now.getDay() === 0 ? 7 : now.getDay(); // Пн=1 ... Вс=7
+  const daysToSunday = 7 - dayOfWeek;
+  const endOfThisWeek = new Date(startToday);
+  endOfThisWeek.setDate(startToday.getDate() + daysToSunday);
+
+  const endOfNextWeek = new Date(endOfThisWeek);
+  endOfNextWeek.setDate(endOfThisWeek.getDate() + 7);
+
+  if (startTarget <= endOfThisWeek) {
+    return { key: 'this_week', title: 'На этой неделе', order: 3, isOverdue: false };
+  }
+  if (startTarget <= endOfNextWeek) {
+    return { key: 'next_week', title: 'На следующей неделе', order: 4, isOverdue: false };
+  }
+
+  return { key: 'later', title: 'Позже', order: 5, isOverdue: false };
 }
 
 async function writeTaskFile(task) {
@@ -409,7 +497,7 @@ function buildNotificationPayload(task, isOverdue = false) {
 
   let body = '';
   if (isOverdue) {
-    body = restText ? `🔥 Задача просрочена! ${restText}` : '🔥 Срок выполнения задачи истек!';
+    body = restText ? `Срок истек! ${restText}` : 'Срок выполнения задачи истек!';
   } else {
     body = restText || task.text;
   }
@@ -520,8 +608,14 @@ function renderDrawer() {
 }
 
 function renderTodayTrophy() {
-  const todayStr = new Date().toISOString().slice(0, 10);
-  const doneToday = tasks.filter(t => t.completed && t.completedAt && t.completedAt.startsWith(todayStr));
+  const todayStr = getLocalTodayStr();
+  const doneToday = tasks.filter(t => {
+    if (!t.completed || !t.completedAt) return false;
+    const compDate = new Date(t.completedAt);
+    compDate.setMinutes(compDate.getMinutes() - compDate.getTimezoneOffset());
+    return compDate.toISOString().slice(0, 10) === todayStr;
+  });
+
   document.getElementById('today-count').textContent = doneToday.length;
   document.getElementById('today-modal-count').textContent = doneToday.length;
 
@@ -547,77 +641,143 @@ window.openTodayTaskDetail = function(id) {
   openTaskScreen(id);
 };
 
+function compareActiveTasks(a, b) {
+  if (sortMode === 'created_asc') {
+    return Number(a.id) - Number(b.id);
+  }
+  if (sortMode === 'created_desc') {
+    return Number(b.id) - Number(a.id);
+  }
+  if (sortMode === 'notify') {
+    const nA = a.notifyAt ? new Date(a.notifyAt).getTime() : null;
+    const nB = b.notifyAt ? new Date(b.notifyAt).getTime() : null;
+    if (nA && nB) return nA - nB;
+    if (nA && !nB) return -1;
+    if (!nA && nB) return 1;
+    return Number(a.id) - Number(b.id);
+  }
+  // По умолчанию: сортировка по сроку завершения (дедлайну)
+  const dA = getTaskDeadlineDate(a);
+  const dB = getTaskDeadlineDate(b);
+  if (dA && dB) return dA.getTime() - dB.getTime();
+  if (dA && !dB) return -1;
+  if (!dA && dB) return 1;
+  return Number(a.id) - Number(b.id);
+}
+
+function buildTaskCardHtml(task, now) {
+  const overdue = isTaskOverdue(task, now);
+  const deadline = getTaskDeadlineDate(task);
+  const statusClass = task.completed ? 'completed' : (overdue ? 'overdue' : '');
+
+  let timeLabel = '';
+  if (task.completed) {
+    timeLabel = `Выполнено: ${formatHumanDateTime(new Date(task.completedAt), true)}`;
+  } else if (overdue) {
+    timeLabel = task.allDayDate && !task.endAt
+      ? `до ${formatHumanDateTime(new Date(`${task.allDayDate}T00:00:00`), false)}`
+      : `до ${formatHumanDateTime(deadline, true)}`;
+  } else if (task.endAt && task.notifyAt) {
+    timeLabel = `${formatHumanDateTime(new Date(task.notifyAt), true)} → до ${formatHumanDateTime(deadline, true)}`;
+  } else if (task.endAt) {
+    timeLabel = `до ${formatHumanDateTime(deadline, true)}`;
+  } else if (task.notifyAt) {
+    timeLabel = formatHumanDateTime(new Date(task.notifyAt), true);
+  } else if (task.allDayDate) {
+    timeLabel = formatHumanDateTime(new Date(`${task.allDayDate}T00:00:00`), false);
+  }
+
+  const showCategory = task.category && task.category !== 'Default';
+  const showFooter = Boolean(timeLabel) || showCategory;
+
+  return `
+    <div class="task-card ${statusClass}" onclick="openTaskScreen('${task.id}')">
+      <div class="task-check-wrap" onclick="event.stopPropagation(); toggleTaskComplete('${task.id}')">
+        <button type="button" class="task-checkbox" aria-label="Отметить выполнение">${task.completed ? '✓' : ''}</button>
+      </div>
+      <div class="task-content">
+        <div class="task-body">${escapeHtml(task.text)}</div>
+        ${showFooter ? `
+          <div class="task-footer">
+            ${timeLabel ? `<span class="task-time-label">${timeLabel}</span>` : '<span></span>'}
+            ${showCategory ? `<span class="task-cat-small">${escapeHtml(task.category)}</span>` : ''}
+          </div>
+        ` : ''}
+      </div>
+    </div>
+  `;
+}
+
 function renderTasksList() {
   const container = document.getElementById('tasks-container');
   const titleEl = document.getElementById('current-view-title');
   const now = new Date();
+  const q = searchQuery.trim().toLowerCase();
 
-  if (activeView === 'all') titleEl.textContent = 'Все списки';
-  else if (activeView === 'completed') titleEl.textContent = 'Завершенные';
-  else titleEl.textContent = activeView;
+  if (q) {
+    titleEl.textContent = 'Поиск';
+  } else if (activeView === 'all') {
+    titleEl.textContent = 'Все списки';
+  } else if (activeView === 'completed') {
+    titleEl.textContent = 'Завершенные';
+  } else {
+    titleEl.textContent = activeView;
+  }
 
+  // Фильтрация: при активном поиске ищем по всем задачам (или по выбранной вкладке), иначе по активному списку
   const filtered = tasks.filter(t => {
+    if (q) {
+      const textMatch = t.text.toLowerCase().includes(q);
+      const catMatch = (t.category || '').toLowerCase().includes(q);
+      if (!textMatch && !catMatch) return false;
+      if (activeView === 'completed') return t.completed;
+      return !t.completed;
+    }
     if (activeView === 'completed') return t.completed;
     if (t.completed) return false;
     return activeView === 'all' || t.category === activeView;
   });
 
-  filtered.sort((a, b) => {
-    if (activeView === 'completed') return new Date(b.completedAt) - new Date(a.completedAt);
-    const exactA = a.notifyAt || (a.endAt && a.endAt.includes('T') ? a.endAt : null);
-    const exactB = b.notifyAt || (b.endAt && b.endAt.includes('T') ? b.endAt : null);
-    if (exactA && exactB) return new Date(exactA) - new Date(exactB);
-    if (exactA && !exactB) return -1;
-    if (!exactA && exactB) return 1;
-    return Number(a.id) - Number(b.id);
-  });
-
   if (filtered.length === 0) {
-    container.innerHTML = `<p style="text-align:center; color:var(--text-muted); margin-top:40px;">В этом списке пока пусто</p>`;
+    container.innerHTML = `<p style="text-align:center; color:var(--text-muted); margin-top:40px;">${q ? 'Ничего не найдено' : 'В этом списке пока пусто'}</p>`;
     return;
   }
 
-  container.innerHTML = filtered.map(task => {
-    const overdue = isTaskOverdue(task, now);
-    const deadline = getTaskDeadlineDate(task);
-    let statusClass = task.completed ? 'completed' : (overdue ? 'overdue' : '');
-    let statusText = '';
+  // Для завершенных задач — единый список от свежих к старым
+  if (activeView === 'completed') {
+    filtered.sort((a, b) => new Date(b.completedAt) - new Date(a.completedAt));
+    container.innerHTML = filtered.map(t => buildTaskCardHtml(t, now)).join('');
+    return;
+  }
 
-    if (task.completed) {
-      statusText = `✓ Выполнено ${formatDate(new Date(task.completedAt))}`;
-    } else if (overdue) {
-      statusText = task.allDayDate && !task.endAt
-        ? `🔥 ПРОСРОЧЕНА (была на ${formatShortDate(task.allDayDate)})`
-        : `🔥 ПРОСРОЧЕНА (до ${formatDate(deadline)})`;
-    } else if (task.notifyAt && task.endAt) {
-      statusText = `⏰ ${formatDate(new Date(task.notifyAt))} → ${formatDate(deadline)}`;
-    } else if (task.notifyAt) {
-      statusText = `⏰ ${formatDate(new Date(task.notifyAt))}`;
-    } else if (task.allDayDate && task.endAt) {
-      statusText = `📅 Весь день (${formatShortDate(task.allDayDate)}) • до ${formatDate(deadline)}`;
-    } else if (task.allDayDate) {
-      statusText = `📅 Весь день (${formatShortDate(task.allDayDate)})`;
-    } else if (task.endAt) {
-      statusText = `⏳ Срок до ${formatDate(deadline)}`;
-    } else {
-      statusText = 'Весь день / Без срока';
+  // Если выбрана сортировка по дате создания — выводим без группировки по срокам
+  if (sortMode === 'created_asc' || sortMode === 'created_desc') {
+    filtered.sort(compareActiveTasks);
+    container.innerHTML = filtered.map(t => buildTaskCardHtml(t, now)).join('');
+    return;
+  }
+
+  // Группировка активных задач по разделителям:
+  // Просрочено -> Сегодня -> Завтра -> На этой неделе -> На следующей неделе -> Позже -> Без срока
+  const groupsMap = new Map();
+  filtered.forEach(task => {
+    const info = getTaskSectionInfo(task, now);
+    if (!groupsMap.has(info.key)) {
+      groupsMap.set(info.key, { info, items: new Array() });
     }
+    groupsMap.get(info.key).items.push(task);
+  });
 
-    return `
-      <div class="task-card ${statusClass}" onclick="openTaskScreen('${task.id}')">
-        <div class="task-check-wrap" onclick="event.stopPropagation(); toggleTaskComplete('${task.id}')">
-          <button type="button" class="task-checkbox" aria-label="Отметить выполнение">${task.completed ? '✓' : ''}</button>
-        </div>
-        <div class="task-content">
-          <div class="task-top">
-            <span class="badge-cat">${escapeHtml(task.category)}</span>
-            <span class="badge-status">${statusText}</span>
-          </div>
-          <div class="task-body">${escapeHtml(task.text)}</div>
-        </div>
-      </div>
-    `;
-  }).join('');
+  const sortedGroups = Array.from(groupsMap.values()).sort((a, b) => a.info.order - b.info.order);
+
+  let html = '';
+  sortedGroups.forEach(group => {
+    group.items.sort(compareActiveTasks);
+    html += `<div class="group-header ${group.info.isOverdue ? 'overdue-group' : ''}">${group.info.title}</div>`;
+    html += group.items.map(t => buildTaskCardHtml(t, now)).join('');
+  });
+
+  container.innerHTML = html;
 }
 
 function autoResizeTextarea(el) {
@@ -665,7 +825,7 @@ window.openTaskScreen = function(editId = null) {
 
     if (task.completed) {
       completedBar.classList.remove('hidden');
-      document.getElementById('completed-status-text').textContent = `✓ Выполнено ${formatDate(new Date(task.completedAt))}`;
+      document.getElementById('completed-status-text').textContent = `✓ Выполнено: ${formatHumanDateTime(new Date(task.completedAt), true)}`;
     }
 
     if (task.notifyAt) {
@@ -688,7 +848,7 @@ window.openTaskScreen = function(editId = null) {
     if (initialToken) {
       const currentToken = computeCurrentDeadlineToken(task.endAt, task.allDayDate);
       const isMoved = currentToken && currentToken !== initialToken;
-      firstDeadlineVal.textContent = formatFirstDeadlineDisplay(initialToken) + (isMoved ? ' (перенесено)' : '');
+      firstDeadlineVal.textContent = formatTokenDisplay(initialToken) + (isMoved ? ' (перенесено)' : '');
       firstDeadlineBox.classList.remove('hidden');
     }
   } else {
@@ -713,6 +873,37 @@ function bindEvents() {
   document.getElementById('btn-setup-reconnect').addEventListener('click', reconnectSavedFolder);
   document.getElementById('btn-setup-fallback').addEventListener('click', () => {
     document.getElementById('setup-overlay').classList.add('hidden');
+  });
+
+  // Живой поиск
+  const searchBar = document.getElementById('search-bar');
+  const searchInput = document.getElementById('search-input');
+  document.getElementById('btn-toggle-search').addEventListener('click', () => {
+    const isHidden = searchBar.classList.toggle('hidden');
+    if (!isHidden) {
+      searchInput.focus();
+    } else {
+      searchQuery = '';
+      searchInput.value = '';
+      renderTasksList();
+    }
+  });
+  searchInput.addEventListener('input', (e) => {
+    searchQuery = e.target.value;
+    renderTasksList();
+  });
+  document.getElementById('btn-clear-search').addEventListener('click', () => {
+    searchQuery = '';
+    searchInput.value = '';
+    searchBar.classList.add('hidden');
+    renderTasksList();
+  });
+
+  // Выбор сортировки в настройках
+  document.getElementById('setting-sort-mode').addEventListener('change', (e) => {
+    sortMode = e.target.value;
+    saveState();
+    renderTasksList();
   });
 
   document.getElementById('btn-today-trophy').addEventListener('click', () => {
@@ -742,6 +933,7 @@ function bindEvents() {
 
   document.getElementById('btn-open-settings').addEventListener('click', () => {
     closeDrawer();
+    document.getElementById('setting-sort-mode').value = sortMode;
     document.getElementById('settings-screen').classList.remove('hidden');
   });
   document.getElementById('btn-close-settings').addEventListener('click', () => {
@@ -889,16 +1081,6 @@ function getLocalTodayStr() {
   const d = new Date();
   d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
   return d.toISOString().slice(0, 10);
-}
-
-function formatDate(d) {
-  return d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-}
-
-function formatShortDate(yyyyMmDd) {
-  const parts = yyyyMmDd.split('-');
-  if (parts.length < 3) return yyyyMmDd;
-  return `${parts.at(2)}.${parts.at(1)}`;
 }
 
 function escapeHtml(str) {

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="ru-RU">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
@@ -44,8 +44,16 @@
   <header class="topbar">
     <button type="button" id="btn-menu" class="icon-btn" aria-label="Меню">☰</button>
     <h1 id="current-view-title">Все списки</h1>
-    <button type="button" id="btn-today-trophy" class="today-badge" title="Выполнено сегодня">🏆 <span id="today-count">0</span></button>
+    <div class="topbar-right">
+      <button type="button" id="btn-toggle-search" class="icon-btn-sm" aria-label="Поиск" title="Поиск по задачам">🔍</button>
+      <button type="button" id="btn-today-trophy" class="today-badge" title="Выполнено сегодня">🏆 <span id="today-count">0</span></button>
+    </div>
   </header>
+
+  <div id="search-bar" class="search-bar hidden">
+    <input type="search" id="search-input" placeholder="Поиск по тексту или категории..." autocomplete="off">
+    <button type="button" id="btn-clear-search" class="icon-btn-sm">✕</button>
+  </div>
 
   <main>
     <div id="tasks-container" class="tasks-list"></div>
@@ -91,10 +99,10 @@
         </div>
         <div class="row">
           <div class="col">
-            <input type="date" id="task-date" class="native-picker">
+            <input type="date" id="task-date" lang="ru-RU" class="native-picker">
           </div>
           <div class="col">
-            <input type="time" id="task-time" class="native-picker">
+            <input type="time" id="task-time" lang="ru-RU" class="native-picker">
           </div>
         </div>
         <small class="field-hint">Если указать только дату без времени — задача будет на весь день</small>
@@ -113,8 +121,8 @@
         </div>
         <div id="deadline-input-wrap" class="hidden">
           <div class="row">
-            <div class="col"><input type="date" id="task-end-date" class="native-picker"></div>
-            <div class="col"><input type="time" id="task-end-time" class="native-picker"></div>
+            <div class="col"><input type="date" id="task-end-date" lang="ru-RU" class="native-picker"></div>
+            <div class="col"><input type="time" id="task-end-time" lang="ru-RU" class="native-picker"></div>
           </div>
         </div>
 
@@ -144,6 +152,19 @@
     </header>
 
     <div class="screen-body">
+      <div class="settings-card">
+        <h3>🔃 Сортировка задач</h3>
+        <p class="settings-desc">
+          Выберите порядок отображения активных задач в списках:
+        </p>
+        <select id="setting-sort-mode">
+          <option value="deadline">По сроку завершения (дедлайну)</option>
+          <option value="notify">По времени уведомления</option>
+          <option value="created_asc">По дате создания (старые сверху)</option>
+          <option value="created_desc">По дате создания (новые сверху)</option>
+        </select>
+      </div>
+
       <div class="settings-card">
         <h3>📁 Хранение в Markdown на телефоне</h3>
         <p class="settings-desc">
