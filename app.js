@@ -1,7 +1,7 @@
 let tasks = new Array();
 let customCategories = ['Default', 'Личное', 'Покупки', 'Работа'];
 let activeView = 'all';
-let durationMode = 'duration';
+let durationMode = 'deadline';
 let sortMode = 'deadline';
 let ntfyTopic = '';
 let searchQuery = '';
@@ -9,6 +9,11 @@ let dirHandle = null;
 let savedDirHandle = null;
 let swRegistration = null;
 let pendingImportTasks = new Array();
+
+let selectedTaskIds = new Set();
+let isSelectionMode = false;
+let longPressTimer = null;
+let ignoreNextPopState = false;
 
 let activeCalTargetInputId = null;
 let calCurrentYear = new Date().getFullYear();
@@ -30,7 +35,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 async function initServiceWorker() {
   if ('serviceWorker' in navigator) {
     try {
-      swRegistration = await navigator.serviceWorker.register('./sw.js?v=14');
+      swRegistration = await navigator.serviceWorker.register('./sw.js?v=15');
       await swRegistration.update();
 
       navigator.serviceWorker.addEventListener('message', (event) => {
@@ -61,6 +66,7 @@ function requestNotificationPermission() {
 
 async function initFolderGate() {
   const overlay = document.getElementById('setup-overlay');
+  const btnCreate = document.getElementById('btn-setup-create-new');
   const btnPick = document.getElementById('btn-setup-pick');
   const btnFallback = document.getElementById('btn-setup-fallback');
   const desc = document.getElementById('setup-desc');
@@ -69,6 +75,7 @@ async function initFolderGate() {
     const skipped = localStorage.getItem('md_fs_skipped') === 'true';
     if (!skipped) {
       desc.textContent = 'Ваш браузер не поддерживает прямой доступ к папкам (нужен Chrome на Android 11+). Можно продолжить с сохранением в память приложения.';
+      btnCreate.classList.add('hidden');
       btnPick.classList.add('hidden');
       btnFallback.classList.remove('hidden');
       overlay.classList.remove('hidden');
@@ -172,12 +179,35 @@ function saveState() {
   localStorage.setItem('md_ntfy_topic', ntfyTopic);
 }
 
-function selectFolderSync() {
+function createNewTasksFolderSync() {
   if (!('showDirectoryPicker' in window)) {
     alert('Прямой доступ к папкам поддерживается в Google Chrome на Android 11+.');
     return;
   }
-  window.showDirectoryPicker({ mode: 'readwrite' }).then(async (handle) => {
+  window.showDirectoryPicker({ mode: 'readwrite', startIn: 'documents' }).then(async (parentHandle) => {
+    const subHandle = parentHandle.name === 'Tasks_Notes'
+      ? parentHandle
+      : await parentHandle.getDirectoryHandle('Tasks_Notes', { create: true });
+
+    dirHandle = subHandle;
+    savedDirHandle = subHandle;
+    await storeDirectoryHandle(dirHandle);
+    document.getElementById('setup-overlay').classList.add('hidden');
+    document.getElementById('sync-banner').classList.add('hidden');
+    updateFolderUI(dirHandle.name);
+    await syncFromFolder();
+    for (const t of tasks) {
+      await writeTaskFile(t);
+    }
+  }).catch((e) => console.warn('Создание папки отменено', e));
+}
+
+function selectExistingFolderSync() {
+  if (!('showDirectoryPicker' in window)) {
+    alert('Прямой доступ к папкам поддерживается в Google Chrome на Android 11+.');
+    return;
+  }
+  window.showDirectoryPicker({ mode: 'readwrite', startIn: 'documents' }).then(async (handle) => {
     dirHandle = handle;
     savedDirHandle = handle;
     await storeDirectoryHandle(dirHandle);
@@ -211,6 +241,13 @@ async function syncFromFolder() {
   }
 }
 
+async function deleteTaskFileFromDisk(taskId) {
+  if (!dirHandle) return;
+  try {
+    await dirHandle.removeEntry(`task_${taskId}.md`);
+  } catch (_) {}
+}
+
 function getTaskDeadlineDate(task) {
   if (task.endAt) {
     return task.endAt.includes('T') ? new Date(task.endAt) : new Date(`${task.endAt}T23:59:59`);
@@ -222,13 +259,13 @@ function getTaskDeadlineDate(task) {
 }
 
 function isTaskOverdue(task, now = new Date()) {
-  if (task.completed) return false;
+  if (task.completed || task.archived) return false;
   const deadline = getTaskDeadlineDate(task);
   return deadline ? now > deadline : false;
 }
 
 function isTaskInProgress(task, now = new Date()) {
-  if (task.completed) return false;
+  if (task.completed || task.archived) return false;
   if (isTaskOverdue(task, now)) return false;
   if (!task.notifyAt) return false;
   return now >= new Date(task.notifyAt);
@@ -365,6 +402,7 @@ firstDeadline: ${task.firstDeadline ? `"${task.firstDeadline}"` : 'null'}
 inProgress: ${inProgNow}
 overdue: ${overdueNow}
 collapsed: ${Boolean(task.collapsed)}
+archived: ${Boolean(task.archived)}
 completed: ${task.completed}
 completedAt: ${task.completedAt ? `"${task.completedAt}"` : 'null'}
 notified: ${task.notified}
@@ -404,6 +442,7 @@ function parseSingleMarkdown(mdText, fileName = '') {
     endAt: parsedEndAt,
     firstDeadline: parsedFirst,
     collapsed: meta.collapsed === 'true',
+    archived: meta.archived === 'true',
     completed: meta.completed === 'true',
     completedAt: meta.completedAt === 'null' || !meta.completedAt ? null : meta.completedAt,
     notified: meta.notified === 'true',
@@ -411,7 +450,6 @@ function parseSingleMarkdown(mdText, fileName = '') {
     text: rawBody.trim()
   };
 }
-
 function exportBackup() {
   if (tasks.length === 0) {
     alert('Нет задач для экспорта.');
@@ -480,7 +518,7 @@ function startTicker() {
     let needRender = false;
 
     tasks.forEach(task => {
-      if (task.completed) return;
+      if (task.completed || task.archived) return;
 
       if (task.notifyAt && !task.notified && now >= new Date(task.notifyAt)) {
         task.notified = true;
@@ -505,7 +543,7 @@ function startTicker() {
       }
     });
 
-    if (needRender) renderTasksList();
+    if (needRender && !isSelectionMode) renderTasksList();
   }, 1000);
 }
 
@@ -524,21 +562,28 @@ function buildNotificationPayload(task, isOverdue = false) {
   return { title, body };
 }
 
+function encodeRfc2047(str) {
+  const bytes = new TextEncoder().encode(str);
+  let bin = '';
+  bytes.forEach((b) => { bin += String.fromCharCode(b); });
+  return `=?UTF-8?B?${btoa(bin)}?=`;
+}
+
 async function scheduleRemotePush(task) {
   const cleanTopic = ntfyTopic.trim();
-  if (!cleanTopic || task.completed) return;
+  if (!cleanTopic || task.completed || task.archived) return;
 
   const appClickUrl = `${window.location.origin}${window.location.pathname}?openTask=${encodeURIComponent(task.id)}`;
 
   if (task.notifyAt && !task.notified) {
     const ts = Math.floor(new Date(task.notifyAt).getTime() / 1000);
-    if (ts > Math.floor(Date.now() / 1000) + 10) {
+    if (ts > Math.floor(Date.now() / 1000) + 5) {
       const { title, body } = buildNotificationPayload(task, false);
       fetch(`https://ntfy.sh{encodeURIComponent(cleanTopic)}`, {
         method: 'POST',
         body: body,
         headers: {
-          'Title': encodeURIComponent(title),
+          'Title': encodeRfc2047(title),
           'At': String(ts),
           'Click': appClickUrl,
           'Tags': 'alarm_clock'
@@ -550,13 +595,13 @@ async function scheduleRemotePush(task) {
   const deadline = getTaskDeadlineDate(task);
   if (deadline && !task.overdueNotified) {
     const tsEnd = Math.floor(deadline.getTime() / 1000);
-    if (tsEnd > Math.floor(Date.now() / 1000) + 10) {
+    if (tsEnd > Math.floor(Date.now() / 1000) + 5) {
       const { title, body } = buildNotificationPayload(task, true);
       fetch(`https://ntfy.sh{encodeURIComponent(cleanTopic)}`, {
         method: 'POST',
         body: body,
         headers: {
-          'Title': encodeURIComponent(title),
+          'Title': encodeRfc2047(title),
           'At': String(tsEnd),
           'Click': appClickUrl,
           'Priority': 'high',
@@ -568,7 +613,7 @@ async function scheduleRemotePush(task) {
 }
 
 async function scheduleTriggerNotifications(task) {
-  if (!swRegistration || task.completed) return;
+  if (!swRegistration || task.completed || task.archived) return;
   if (!('showTrigger' in Notification.prototype && typeof TimestampTrigger !== 'undefined')) return;
 
   if (task.notifyAt && !task.notified) {
@@ -639,6 +684,7 @@ function closeCustomCalendar(useHistoryBack = true) {
   if (modal.classList.contains('hidden')) return;
   modal.classList.add('hidden');
   if (useHistoryBack && history.state && history.state.screen === 'calendar') {
+    ignoreNextPopState = true;
     history.back();
   }
 }
@@ -659,10 +705,10 @@ function openAssociatedTimePicker(dateInputId) {
     } catch (_) {
       timeEl.focus();
     }
-  }, 80);
+  }, 100);
 }
 
-function setCalendarValue(yyyyMmDd, autoOpenTime = false) {
+window.setCalendarValue = function(yyyyMmDd, autoOpenTime = false) {
   if (!activeCalTargetInputId) return;
   const savedTargetId = activeCalTargetInputId;
   document.getElementById(savedTargetId).value = yyyyMmDd;
@@ -672,7 +718,7 @@ function setCalendarValue(yyyyMmDd, autoOpenTime = false) {
   if (yyyyMmDd && autoOpenTime) {
     openAssociatedTimePicker(savedTargetId);
   }
-}
+};
 
 function renderCalendarGrid() {
   const monthNames = [
@@ -729,6 +775,83 @@ function updatePickerButtonLabels() {
   }
 }
 
+function enterSelectionMode(firstTaskId) {
+  isSelectionMode = true;
+  selectedTaskIds.clear();
+  selectedTaskIds.add(firstTaskId);
+  pushScreenState('selection');
+  updateSelectionHeader();
+  renderTasksList();
+}
+
+function exitSelectionMode(useHistoryBack = true) {
+  if (!isSelectionMode) return;
+  isSelectionMode = false;
+  selectedTaskIds.clear();
+  document.getElementById('selection-topbar').classList.add('hidden');
+  document.getElementById('main-topbar').classList.remove('hidden');
+  renderTasksList();
+  if (useHistoryBack && history.state && history.state.screen === 'selection') {
+    ignoreNextPopState = true;
+    history.back();
+  }
+}
+
+function toggleTaskSelection(id) {
+  if (selectedTaskIds.has(id)) {
+    selectedTaskIds.delete(id);
+    if (selectedTaskIds.size === 0) {
+      exitSelectionMode(true);
+      return;
+    }
+  } else {
+    selectedTaskIds.add(id);
+  }
+  updateSelectionHeader();
+  renderTasksList();
+}
+
+function updateSelectionHeader() {
+  document.getElementById('main-topbar').classList.add('hidden');
+  document.getElementById('selection-topbar').classList.remove('hidden');
+  document.getElementById('selected-count').textContent = selectedTaskIds.size;
+
+  const btnRestore = document.getElementById('btn-bulk-restore');
+  const btnDelete = document.getElementById('btn-bulk-delete');
+  if (activeView === 'archived') {
+    btnRestore.classList.remove('hidden');
+    btnDelete.textContent = '🔥 Удалить навсегда';
+  } else {
+    btnRestore.classList.add('hidden');
+    btnDelete.textContent = '🗑️ В архив';
+  }
+}
+
+window.handleCardPointerDown = function(e, id) {
+  if (e.target.closest('button')) return;
+  longPressTimer = setTimeout(() => {
+    longPressTimer = null;
+    if (!isSelectionMode) {
+      enterSelectionMode(id);
+    }
+  }, 450);
+};
+
+window.handleCardPointerUp = function() {
+  if (longPressTimer) {
+    clearTimeout(longPressTimer);
+    longPressTimer = null;
+  }
+};
+
+window.handleCardClick = function(id) {
+  if (isSelectionMode) {
+    toggleTaskSelection(id);
+  } else {
+    openTaskScreen(id);
+  }
+};
+
 function renderAll() {
   renderDrawer();
   renderTodayTrophy();
@@ -737,8 +860,9 @@ function renderAll() {
 
 function renderDrawer() {
   const listEl = document.getElementById('drawer-lists');
-  const activeTasks = tasks.filter(t => !t.completed);
-  const completedCount = tasks.filter(t => t.completed).length;
+  const activeTasks = tasks.filter(t => !t.completed && !t.archived);
+  const completedCount = tasks.filter(t => t.completed && !t.archived).length;
+  const archivedCount = tasks.filter(t => t.archived).length;
 
   let html = `
     <li class="drawer-item ${activeView === 'all' ? 'active' : ''}" data-view="all">
@@ -763,6 +887,10 @@ function renderDrawer() {
       <span>✅ Завершенные</span>
       ${completedCount ? `<span class="drawer-badge">${completedCount}</span>` : ''}
     </li>
+    <li class="drawer-item ${activeView === 'archived' ? 'active' : ''}" data-view="archived">
+      <span>🗄️ Архив</span>
+      ${archivedCount ? `<span class="drawer-badge">${archivedCount}</span>` : ''}
+    </li>
   `;
 
   listEl.innerHTML = html;
@@ -770,6 +898,7 @@ function renderDrawer() {
   listEl.querySelectorAll('.drawer-item').forEach(item => {
     item.addEventListener('click', () => {
       activeView = item.getAttribute('data-view');
+      exitSelectionMode(false);
       closeDrawer(true);
       renderAll();
     });
@@ -779,7 +908,7 @@ function renderDrawer() {
 function renderTodayTrophy() {
   const todayStr = getLocalTodayStr();
   const doneToday = tasks.filter(t => {
-    if (!t.completed || !t.completedAt) return false;
+    if (!t.completed || t.archived || !t.completedAt) return false;
     const compDate = new Date(t.completedAt);
     compDate.setMinutes(compDate.getMinutes() - compDate.getTimezoneOffset());
     return compDate.toISOString().slice(0, 10) === todayStr;
@@ -847,7 +976,15 @@ function buildTaskCardHtml(task, now) {
   const overdue = isTaskOverdue(task, now);
   const inProg = isTaskInProgress(task, now);
   const deadline = getTaskDeadlineDate(task);
-  const statusClass = task.completed ? 'completed' : (overdue ? 'overdue' : (inProg ? 'in-progress' : ''));
+  const isSelected = selectedTaskIds.has(task.id);
+
+  let statusClass = '';
+  if (task.archived) statusClass = 'archived';
+  else if (task.completed) statusClass = 'completed';
+  else if (overdue) statusClass = 'overdue';
+  else if (inProg) statusClass = 'in-progress';
+
+  if (isSelected) statusClass += ' selected';
 
   let timeLabel = '';
   if (task.completed) {
@@ -869,27 +1006,52 @@ function buildTaskCardHtml(task, now) {
   const showCategory = task.category && task.category !== 'Default';
   const canCollapse = isLongTaskText(task.text);
   const isCollapsed = canCollapse && Boolean(task.collapsed);
-  const showFooter = Boolean(timeLabel) || showCategory || canCollapse;
+  const showFooter = Boolean(timeLabel) || showCategory;
+
+  const checkSymbol = isSelected ? '✓' : (task.completed ? '✓' : '');
 
   return `
-    <div class="task-card ${statusClass}" onclick="openTaskScreen('${task.id}')">
-      <div class="task-check-wrap" onclick="event.stopPropagation(); toggleTaskComplete('${task.id}')">
-        <button type="button" class="task-checkbox" aria-label="Отметить выполнение">${task.completed ? '✓' : ''}</button>
+    <div class="task-card ${statusClass}"
+         onpointerdown="handleCardPointerDown(event, '${task.id}')"
+         onpointerup="handleCardPointerUp()"
+         onpointercancel="handleCardPointerUp()"
+         onclick="handleCardClick('${task.id}')">
+      <div class="task-check-wrap" onclick="event.stopPropagation(); ${isSelectionMode ? `toggleTaskSelection('${task.id}')` : `toggleTaskComplete('${task.id}')`}">
+        <button type="button" class="task-checkbox" aria-label="Отметить">${checkSymbol}</button>
       </div>
       <div class="task-content">
-        <div class="task-body ${isCollapsed ? 'collapsed' : ''}">${escapeHtml(task.text)}</div>
+        <div class="task-body-row">
+          <div class="task-body ${isCollapsed ? 'collapsed' : ''}">${escapeHtml(task.text)}</div>
+          ${canCollapse ? `<button type="button" class="btn-collapse-top" onclick="event.stopPropagation(); toggleTaskCollapse('${task.id}')">${isCollapsed ? '▸ Развернуть' : '▾ Свернуть'}</button>` : ''}
+        </div>
         ${showFooter ? `
           <div class="task-footer">
             ${timeLabel ? `<span class="task-time-label">${timeLabel}</span>` : '<span></span>'}
-            <div class="task-footer-right">
-              ${canCollapse ? `<button type="button" class="btn-collapse-toggle" onclick="event.stopPropagation(); toggleTaskCollapse('${task.id}')">${isCollapsed ? '▸ Развернуть' : '▾ Свернуть'}</button>` : ''}
-              ${showCategory ? `<span class="task-cat-small">${escapeHtml(task.category)}</span>` : ''}
-            </div>
+            ${showCategory ? `<span class="task-cat-small">${escapeHtml(task.category)}</span>` : ''}
           </div>
         ` : ''}
       </div>
     </div>
   `;
+}
+
+function getFilteredTasksForCurrentView() {
+  const q = searchQuery.trim().toLowerCase();
+  return tasks.filter(t => {
+    if (q) {
+      const textMatch = t.text.toLowerCase().includes(q);
+      const catMatch = (t.category || '').toLowerCase().includes(q);
+      if (!textMatch && !catMatch) return false;
+      if (activeView === 'archived') return Boolean(t.archived);
+      if (activeView === 'completed') return t.completed && !t.archived;
+      return !t.completed && !t.archived;
+    }
+    if (activeView === 'archived') return Boolean(t.archived);
+    if (t.archived) return false;
+    if (activeView === 'completed') return t.completed;
+    if (t.completed) return false;
+    return activeView === 'all' || t.category === activeView;
+  });
 }
 
 function renderTasksList() {
@@ -898,36 +1060,21 @@ function renderTasksList() {
   const now = new Date();
   const q = searchQuery.trim().toLowerCase();
 
-  if (q) {
-    titleEl.textContent = 'Поиск';
-  } else if (activeView === 'all') {
-    titleEl.textContent = 'Все списки';
-  } else if (activeView === 'completed') {
-    titleEl.textContent = 'Завершенные';
-  } else {
-    titleEl.textContent = activeView;
-  }
+  if (q) titleEl.textContent = 'Поиск';
+  else if (activeView === 'all') titleEl.textContent = 'Все списки';
+  else if (activeView === 'completed') titleEl.textContent = 'Завершенные';
+  else if (activeView === 'archived') titleEl.textContent = 'Архив';
+  else titleEl.textContent = activeView;
 
-  const filtered = tasks.filter(t => {
-    if (q) {
-      const textMatch = t.text.toLowerCase().includes(q);
-      const catMatch = (t.category || '').toLowerCase().includes(q);
-      if (!textMatch && !catMatch) return false;
-      if (activeView === 'completed') return t.completed;
-      return !t.completed;
-    }
-    if (activeView === 'completed') return t.completed;
-    if (t.completed) return false;
-    return activeView === 'all' || t.category === activeView;
-  });
+  const filtered = getFilteredTasksForCurrentView();
 
   if (filtered.length === 0) {
     container.innerHTML = `<p style="text-align:center; color:var(--text-muted); margin-top:36px; font-size:0.9rem;">${q ? 'Ничего не найдено' : 'В этом списке пока пусто'}</p>`;
     return;
   }
 
-  if (activeView === 'completed') {
-    filtered.sort((a, b) => new Date(b.completedAt) - new Date(a.completedAt));
+  if (activeView === 'completed' || activeView === 'archived') {
+    filtered.sort((a, b) => Number(b.id) - Number(a.id));
     container.innerHTML = filtered.map(t => buildTaskCardHtml(t, now)).join('');
     return;
   }
@@ -965,9 +1112,12 @@ function autoResizeTextarea(el, keepCursorVisible = false) {
 
   if (keepCursorVisible) {
     const screen = document.getElementById('task-screen');
+    const visibleHeight = window.visualViewport ? window.visualViewport.height : window.innerHeight;
     const rect = el.getBoundingClientRect();
-    if (rect.bottom > window.innerHeight * 0.55) {
-      screen.scrollTop += (rect.bottom - window.innerHeight * 0.45);
+    const safeBottom = visibleHeight - 36;
+
+    if (rect.bottom > safeBottom) {
+      screen.scrollTop += (rect.bottom - safeBottom);
     }
   }
 }
@@ -1008,6 +1158,7 @@ function forceCloseTaskScreen(goBackHistory = true) {
   document.getElementById('unsaved-modal').classList.add('hidden');
   document.getElementById('task-screen').classList.add('hidden');
   if (goBackHistory && history.state && history.state.screen === 'task') {
+    ignoreNextPopState = true;
     history.back();
   }
 }
@@ -1023,6 +1174,10 @@ function closeAllOverlays() {
 }
 
 window.addEventListener('popstate', () => {
+  if (ignoreNextPopState) {
+    ignoreNextPopState = false;
+    return;
+  }
   if (!document.getElementById('unsaved-modal').classList.contains('hidden')) {
     document.getElementById('unsaved-modal').classList.add('hidden');
     pushScreenState('task');
@@ -1034,6 +1189,10 @@ window.addEventListener('popstate', () => {
   }
   if (!document.getElementById('today-modal').classList.contains('hidden')) {
     document.getElementById('today-modal').classList.add('hidden');
+    return;
+  }
+  if (isSelectionMode) {
+    exitSelectionMode(false);
     return;
   }
   if (!document.getElementById('task-screen').classList.contains('hidden')) {
@@ -1062,6 +1221,7 @@ function closeDrawer(useHistoryBack = true) {
   drawer.classList.remove('open');
   document.getElementById('drawer-overlay').classList.add('hidden');
   if (useHistoryBack && history.state && history.state.screen === 'drawer') {
+    ignoreNextPopState = true;
     history.back();
   }
 }
@@ -1074,11 +1234,14 @@ function populateCategorySelect(selectedCat = 'Default') {
 }
 
 window.openTaskScreen = function(editId = null) {
+  const screen = document.getElementById('task-screen');
   const form = document.getElementById('task-form');
   const textEl = document.getElementById('task-text');
   const completedBar = document.getElementById('completed-status-bar');
   const firstDeadlineBox = document.getElementById('first-deadline-box');
   const firstDeadlineVal = document.getElementById('first-deadline-value');
+  const completedHistBox = document.getElementById('completed-history-box');
+  const completedHistVal = document.getElementById('completed-history-value');
 
   form.reset();
   document.getElementById('task-id').value = '';
@@ -1086,7 +1249,8 @@ window.openTaskScreen = function(editId = null) {
   document.getElementById('task-end-date').value = '';
   completedBar.classList.add('hidden');
   firstDeadlineBox.classList.add('hidden');
-  setDurationMode('duration');
+  completedHistBox.classList.add('hidden');
+  setDurationMode('deadline');
 
   if (editId) {
     const task = tasks.find(t => t.id === editId);
@@ -1098,7 +1262,10 @@ window.openTaskScreen = function(editId = null) {
 
     if (task.completed) {
       completedBar.classList.remove('hidden');
-      document.getElementById('completed-status-text').textContent = `✓ Выполнено: ${formatHumanDateTime(new Date(task.completedAt), true)}`;
+      const compFormatted = formatHumanDateTime(new Date(task.completedAt), true);
+      document.getElementById('completed-status-text').textContent = `✓ Выполнено: ${compFormatted}`;
+      completedHistVal.textContent = compFormatted;
+      completedHistBox.classList.remove('hidden');
     }
 
     if (task.notifyAt) {
@@ -1126,15 +1293,22 @@ window.openTaskScreen = function(editId = null) {
     }
   } else {
     document.getElementById('screen-title').textContent = 'Новая задача';
-    const defaultCat = (activeView !== 'all' && activeView !== 'completed') ? activeView : 'Default';
+    const defaultCat = (activeView !== 'all' && activeView !== 'completed' && activeView !== 'archived') ? activeView : 'Default';
     populateCategorySelect(defaultCat);
   }
 
   updatePickerButtonLabels();
   pushScreenState('task');
-  document.getElementById('task-screen').classList.remove('hidden');
+  screen.classList.remove('hidden');
+  screen.scrollTop = 0;
   autoResizeTextarea(textEl, false);
   initialFormSnapshot = getCurrentFormSnapshot();
+
+  if (!editId) {
+    setTimeout(() => {
+      textEl.focus();
+    }, 60);
+  }
 };
 
 function setDurationMode(mode) {
@@ -1145,13 +1319,57 @@ function setDurationMode(mode) {
 }
 
 function bindEvents() {
-  document.getElementById('btn-setup-pick').addEventListener('click', selectFolderSync);
+  document.getElementById('btn-setup-create-new').addEventListener('click', createNewTasksFolderSync);
+  document.getElementById('btn-setup-pick').addEventListener('click', selectExistingFolderSync);
+  document.getElementById('btn-settings-create-new').addEventListener('click', createNewTasksFolderSync);
+  document.getElementById('btn-select-folder').addEventListener('click', selectExistingFolderSync);
+
   document.getElementById('btn-setup-fallback').addEventListener('click', () => {
     localStorage.setItem('md_fs_skipped', 'true');
     document.getElementById('setup-overlay').classList.add('hidden');
   });
 
   document.getElementById('btn-sync-reconnect').addEventListener('click', reconnectSavedFolderSync);
+
+  document.getElementById('btn-cancel-select').addEventListener('click', () => exitSelectionMode(true));
+  document.getElementById('btn-select-all').addEventListener('click', () => {
+    const visible = getFilteredTasksForCurrentView();
+    visible.forEach(t => selectedTaskIds.add(t.id));
+    updateSelectionHeader();
+    renderTasksList();
+  });
+  document.getElementById('btn-bulk-restore').addEventListener('click', async () => {
+    for (const id of selectedTaskIds) {
+      const t = tasks.find(item => item.id === id);
+      if (t) {
+        t.archived = false;
+        await saveTask(t);
+      }
+    }
+    exitSelectionMode(true);
+    renderAll();
+  });
+  document.getElementById('btn-bulk-delete').addEventListener('click', async () => {
+    const ids = Array.from(selectedTaskIds);
+    if (activeView === 'archived') {
+      if (!confirm(`Удалить выбранные задачи (${ids.length}) навсегда без возможности восстановления?`)) return;
+      for (const id of ids) {
+        tasks = tasks.filter(t => t.id !== id);
+        await deleteTaskFileFromDisk(id);
+      }
+      saveState();
+    } else {
+      for (const id of ids) {
+        const t = tasks.find(item => item.id === id);
+        if (t) {
+          t.archived = true;
+          await saveTask(t);
+        }
+      }
+    }
+    exitSelectionMode(true);
+    renderAll();
+  });
 
   document.getElementById('btn-pick-date').addEventListener('click', () => openCustomCalendar('task-date'));
   document.getElementById('btn-pick-end-date').addEventListener('click', () => openCustomCalendar('task-end-date'));
@@ -1221,7 +1439,10 @@ function bindEvents() {
   });
   document.getElementById('btn-close-today').addEventListener('click', () => {
     document.getElementById('today-modal').classList.add('hidden');
-    if (history.state && history.state.screen === 'today') history.back();
+    if (history.state && history.state.screen === 'today') {
+      ignoreNextPopState = true;
+      history.back();
+    }
   });
 
   const textEl = document.getElementById('task-text');
@@ -1249,9 +1470,11 @@ function bindEvents() {
   });
   document.getElementById('btn-close-settings').addEventListener('click', () => {
     document.getElementById('settings-screen').classList.add('hidden');
-    if (history.state && history.state.screen === 'settings') history.back();
+    if (history.state && history.state.screen === 'settings') {
+      ignoreNextPopState = true;
+      history.back();
+    }
   });
-  document.getElementById('btn-select-folder').addEventListener('click', selectFolderSync);
 
   document.getElementById('btn-test-notif').addEventListener('click', () => {
     Notification.requestPermission().then(perm => {
@@ -1265,8 +1488,12 @@ function bindEvents() {
       fetch(`https://ntfy.sh{encodeURIComponent(ntfyTopic.trim())}`, {
         method: 'POST',
         body: 'Фоновый канал уведомлений MD Tasker работает!',
-        headers: { 'Title': encodeURIComponent('Тест фонового уведомления') }
-      }).catch(() => {});
+        headers: { 'Title': encodeRfc2047('Тест фонового уведомления') }
+      }).then(() => {
+        alert('Тестовое фоновое уведомление отправлено в ntfy!');
+      }).catch(() => {
+        alert('Не удалось связаться с ntfy.sh. Проверьте интернет.');
+      });
     }
   });
 
@@ -1378,6 +1605,7 @@ function bindEvents() {
         endAt,
         firstDeadline: newDeadlineToken,
         collapsed: isLongTaskText(text),
+        archived: false,
         completed: false,
         completedAt: null,
         notified: notifyAt ? new Date(notifyAt) <= now : false,

@@ -15,16 +15,14 @@
 body { background: var(--bg); color: var(--text); padding-bottom: 76px; overflow-x: hidden; }
 .hidden { display: none !important; }
 
-/* Стартовый экран (только при самом первом запуске) */
 .setup-overlay { position: fixed; inset: 0; background: var(--bg); z-index: 100; display: flex; align-items: center; justify-content: center; padding: 16px; }
-.setup-card { background: var(--surface); border: 1px solid var(--surface-light); border-radius: 18px; padding: 24px 18px; max-width: 380px; width: 100%; text-align: center; box-shadow: 0 10px 30px rgba(0,0,0,0.6); }
+.setup-card { background: var(--surface); border: 1px solid var(--surface-light); border-radius: 18px; padding: 24px 18px; max-width: 390px; width: 100%; text-align: center; box-shadow: 0 10px 30px rgba(0,0,0,0.6); }
 .setup-icon { font-size: 2.8rem; margin-bottom: 10px; }
 .setup-card h2 { font-size: 1.25rem; margin-bottom: 8px; color: var(--accent); }
 .setup-desc { font-size: 0.85rem; color: var(--text-muted); line-height: 1.4; margin-bottom: 18px; }
-.btn-success { background: var(--success); color: #000; border: none; padding: 12px; border-radius: 10px; font-weight: 700; font-size: 0.95rem; cursor: pointer; margin-bottom: 8px; }
-.btn-link-muted { background: none; border: none; color: var(--text-muted); font-size: 0.78rem; text-decoration: underline; margin-top: 10px; cursor: pointer; }
+.setup-actions { display: flex; flex-direction: column; gap: 10px; }
+.btn-link-muted { background: none; border: none; color: var(--text-muted); font-size: 0.78rem; text-decoration: underline; margin-top: 12px; cursor: pointer; }
 
-/* Компактная верхняя панель */
 .topbar {
   background: var(--surface);
   height: 50px;
@@ -37,9 +35,13 @@ body { background: var(--bg); color: var(--text); padding-bottom: 76px; overflow
   z-index: 20;
   box-shadow: 0 2px 8px rgba(0,0,0,0.3);
 }
+.topbar.selection-bar { background: #10325c; border-bottom: 1px solid var(--primary); }
 .topbar h1, .topbar h2 { font-size: 1.05rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.topbar-right { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.topbar-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .icon-btn { background: none; border: none; color: #fff; font-size: 1.35rem; cursor: pointer; padding: 4px 8px; }
+.btn-sm-top { background: var(--surface-light); border: 1px solid rgba(255,255,255,0.15); color: #fff; padding: 5px 10px; border-radius: 8px; font-size: 0.78rem; font-weight: 600; cursor: pointer; }
+.btn-sm-top.danger { background: rgba(255, 82, 82, 0.25); border-color: var(--danger); color: #ff8a80; }
+.btn-sm-top.success { background: rgba(0, 230, 118, 0.22); border-color: var(--success); color: var(--success); }
 
 .today-badge {
   background: rgba(0, 230, 118, 0.16);
@@ -52,7 +54,6 @@ body { background: var(--bg); color: var(--text); padding-bottom: 76px; overflow
   cursor: pointer;
 }
 
-/* Плашка быстрой синхронизации папки */
 .sync-banner {
   background: rgba(33, 150, 243, 0.22);
   border-bottom: 1px solid var(--primary);
@@ -63,40 +64,11 @@ body { background: var(--bg); color: var(--text); padding-bottom: 76px; overflow
   font-size: 0.8rem;
   gap: 8px;
 }
-.btn-sync-now {
-  background: var(--primary);
-  color: #fff;
-  border: none;
-  padding: 5px 10px;
-  border-radius: 8px;
-  font-size: 0.78rem;
-  font-weight: 600;
-  cursor: pointer;
-  flex-shrink: 0;
-}
+.btn-sync-now { background: var(--primary); color: #fff; border: none; padding: 5px 10px; border-radius: 8px; font-size: 0.78rem; font-weight: 600; cursor: pointer; flex-shrink: 0; }
 
-/* Панель поиска */
-.search-bar {
-  background: var(--surface-light);
-  padding: 6px 12px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  position: sticky;
-  top: 50px;
-  z-index: 19;
-}
-.search-bar input {
-  flex: 1;
-  background: var(--bg);
-  border: 1px solid var(--primary);
-  color: #fff;
-  padding: 7px 10px;
-  border-radius: 8px;
-  font-size: 0.9rem;
-}
+.search-bar { background: var(--surface-light); padding: 6px 12px; display: flex; align-items: center; gap: 6px; position: sticky; top: 50px; z-index: 19; }
+.search-bar input { flex: 1; background: var(--bg); border: 1px solid var(--primary); color: #fff; padding: 7px 10px; border-radius: 8px; font-size: 0.9rem; }
 
-/* Боковая шторка */
 .drawer-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.65); z-index: 40; }
 .drawer {
   position: fixed;
@@ -122,16 +94,8 @@ body { background: var(--bg); color: var(--text); padding-bottom: 76px; overflow
 .drawer-badge { background: var(--primary); color: #fff; font-size: 0.72rem; padding: 1px 8px; border-radius: 10px; font-weight: bold; }
 .drawer-divider { height: 1px; background: rgba(255,255,255,0.08); margin: 8px 14px; }
 
-/* Компактные разделители и карточки */
 main { padding: 8px 10px 12px; }
-.group-header {
-  font-size: 0.78rem;
-  font-weight: 700;
-  color: var(--accent);
-  margin: 10px 4px 6px;
-  text-transform: uppercase;
-  letter-spacing: 0.4px;
-}
+.group-header { font-size: 0.78rem; font-weight: 700; color: var(--accent); margin: 10px 4px 6px; text-transform: uppercase; letter-spacing: 0.4px; }
 .group-header:first-child { margin-top: 2px; }
 .group-header.overdue-group { color: #ff8a80; }
 .group-header.inprogress-group { color: var(--in-progress); }
@@ -146,11 +110,14 @@ main { padding: 8px 10px 12px; }
   align-items: flex-start;
   gap: 10px;
   cursor: pointer;
+  user-select: none;
 }
 .task-card:active { background: var(--surface-light); }
 .task-card.overdue { border-left-color: var(--danger); background: rgba(255, 82, 82, 0.16); }
 .task-card.in-progress { border-left-color: var(--in-progress); background: rgba(64, 196, 255, 0.12); }
 .task-card.completed { border-left-color: var(--success); opacity: 0.76; }
+.task-card.archived { border-left-color: var(--text-muted); opacity: 0.68; }
+.task-card.selected { outline: 2px solid var(--accent); background: rgba(0, 229, 255, 0.14); }
 
 .task-check-wrap { padding-top: 1px; flex-shrink: 0; }
 .task-checkbox {
@@ -168,9 +135,11 @@ main { padding: 8px 10px 12px; }
   cursor: pointer;
 }
 .task-card.completed .task-checkbox { background: var(--success); border-color: var(--success); color: #000; }
+.task-card.selected .task-checkbox { border-radius: 6px; background: var(--accent); border-color: var(--accent); color: #000; }
 
 .task-content { flex: 1; min-width: 0; }
-.task-body { font-size: 0.94rem; line-height: 1.38; white-space: pre-wrap; word-break: break-word; }
+.task-body-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.task-body { flex: 1; min-width: 0; font-size: 0.94rem; line-height: 1.38; white-space: pre-wrap; word-break: break-word; }
 .task-body.collapsed {
   display: -webkit-box;
   -webkit-line-clamp: 3;
@@ -178,6 +147,18 @@ main { padding: 8px 10px 12px; }
   overflow: hidden;
 }
 .task-card.completed .task-body { text-decoration: line-through; color: var(--text-muted); }
+
+/* Кнопка Свернуть / Развернуть в правом верхнем углу карточки */
+.btn-collapse-top {
+  background: rgba(255, 255, 255, 0.08);
+  border: none;
+  color: var(--accent);
+  font-size: 0.7rem;
+  padding: 2px 7px;
+  border-radius: 6px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
 
 .task-footer {
   display: flex;
@@ -191,20 +172,9 @@ main { padding: 8px 10px 12px; }
 .in-progress .task-time-label { color: var(--in-progress); font-weight: 500; }
 .completed .task-time-label { color: var(--success); }
 
-.task-footer-right { display: flex; align-items: center; gap: 6px; margin-left: auto; flex-shrink: 0; }
-.task-cat-small { font-size: 0.68rem; color: var(--text-muted); background: rgba(255, 255, 255, 0.06); padding: 1px 6px; border-radius: 5px; }
-.btn-collapse-toggle {
-  background: rgba(255, 255, 255, 0.08);
-  border: none;
-  color: var(--accent);
-  font-size: 0.68rem;
-  padding: 2px 6px;
-  border-radius: 5px;
-  cursor: pointer;
-}
+.task-cat-small { font-size: 0.68rem; color: var(--text-muted); background: rgba(255, 255, 255, 0.06); padding: 1px 6px; border-radius: 5px; margin-left: auto; flex-shrink: 0; }
 
-/* Полноэкранные страницы (компактные отступы + запас под клавиатуру) */
-.fullscreen-page { position: fixed; inset: 0; background: var(--bg); z-index: 30; overflow-y: auto; padding-bottom: 45vh; }
+.fullscreen-page { position: fixed; inset: 0; background: var(--bg); z-index: 30; overflow-y: auto; padding-bottom: 140px; }
 .screen-body { padding: 12px 14px; }
 .form-group { margin-bottom: 14px; }
 .form-group label { display: block; font-size: 0.8rem; color: var(--accent); margin-bottom: 5px; font-weight: 600; }
@@ -215,11 +185,11 @@ main { padding: 8px 10px 12px; }
 .field-hint { display: block; font-size: 0.72rem; color: var(--text-muted); margin-top: 4px; }
 
 .first-deadline-info {
-  margin-top: 8px;
+  margin-top: 7px;
   background: rgba(0, 229, 255, 0.08);
   border: 1px dashed rgba(0, 229, 255, 0.35);
   border-radius: 8px;
-  padding: 7px 10px;
+  padding: 6px 10px;
   font-size: 0.78rem;
   color: var(--text-muted);
   display: flex;
@@ -228,6 +198,8 @@ main { padding: 8px 10px 12px; }
   gap: 6px;
 }
 .first-deadline-info strong { color: var(--accent); }
+.first-deadline-info.completed-hist { background: rgba(0, 230, 118, 0.08); border-color: rgba(0, 230, 118, 0.35); }
+.first-deadline-info.completed-hist strong { color: var(--success); }
 
 .completed-banner {
   background: rgba(0, 230, 118, 0.15);
@@ -243,7 +215,7 @@ main { padding: 8px 10px 12px; }
 }
 .btn-reopen { background: var(--success); color: #000; border: none; padding: 5px 9px; border-radius: 7px; font-weight: 700; font-size: 0.75rem; cursor: pointer; }
 
-textarea, select, input[type="number"], .native-picker, .picker-btn {
+textarea, select, input[type="number"], input[type="text"], .native-picker, .picker-btn {
   width: 100%;
   background: var(--surface);
   border: 1px solid var(--surface-light);
@@ -257,7 +229,7 @@ textarea, select, input[type="number"], .native-picker, .picker-btn {
 .picker-btn { cursor: pointer; display: flex; align-items: center; justify-content: space-between; min-height: 42px; }
 .picker-btn.has-val { border-color: var(--primary); color: var(--accent); font-weight: 500; }
 
-textarea.auto-grow { resize: none; overflow: hidden; min-height: 78px; line-height: 1.4; scroll-margin-bottom: 140px; }
+textarea.auto-grow { resize: none; overflow: hidden; min-height: 78px; line-height: 1.4; }
 
 .row { display: flex; gap: 8px; }
 .col { flex: 1; min-width: 0; }
@@ -270,7 +242,6 @@ textarea.auto-grow { resize: none; overflow: hidden; min-height: 78px; line-heig
 .btn-square { width: 42px; height: 42px; background: var(--surface-light); border: none; color: #fff; font-size: 1.3rem; border-radius: 10px; cursor: pointer; flex-shrink: 0; }
 .btn-save-flow { margin-top: 6px; margin-bottom: 20px; font-size: 1rem; padding: 13px; }
 
-/* Кастомный русский календарь с понедельника */
 .cal-modal { max-width: 340px; padding: 16px; }
 .cal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
 .cal-header strong { font-size: 1rem; color: var(--accent); }
@@ -296,13 +267,12 @@ textarea.auto-grow { resize: none; overflow: hidden; min-height: 78px; line-heig
 .btn-sm-cal { flex: 1; background: var(--surface-light); border: none; color: #fff; padding: 7px 6px; border-radius: 8px; font-size: 0.76rem; cursor: pointer; }
 .btn-sm-cal.danger { color: #ff8a80; }
 
-/* Настройки и карточки */
 .settings-card { background: var(--surface); border-radius: 12px; padding: 13px; margin-bottom: 12px; border: 1px solid var(--surface-light); }
 .settings-card h3 { font-size: 0.95rem; margin-bottom: 8px; color: var(--accent); }
 .settings-status { font-size: 0.8rem; background: var(--bg); padding: 7px 10px; border-radius: 8px; margin-bottom: 10px; color: var(--success); }
 .settings-actions-col { display: flex; flex-direction: column; gap: 8px; }
 .full-width { width: 100%; }
-.btn-outline-full { background: transparent; border: 1px solid var(--primary); color: var(--accent); padding: 11px; border-radius: 10px; font-weight: 600; cursor: pointer; }
+.btn-outline-full { background: transparent; border: 1px solid var(--primary); color: var(--accent); padding: 11px; border-radius: 10px; font-weight: 600; cursor: pointer; text-align: center; }
 
 .fab {
   position: fixed;

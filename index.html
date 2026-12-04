@@ -16,7 +16,10 @@
       <p id="setup-desc" class="setup-desc">
         Выберите папку на телефоне, где будут храниться ваши задачи в формате <code>.md</code>.
       </p>
-      <button type="button" id="btn-setup-pick" class="btn-primary full-width">Создать или выбрать папку</button>
+      <div class="setup-actions">
+        <button type="button" id="btn-setup-create-new" class="btn-primary full-width">➕ Создать папку Tasks_Notes (в Documents)</button>
+        <button type="button" id="btn-setup-pick" class="btn-outline-full full-width">📂 Выбрать существующую папку</button>
+      </div>
       <button type="button" id="btn-setup-fallback" class="btn-link-muted hidden">Продолжить без папки</button>
     </div>
   </div>
@@ -40,12 +43,26 @@
     </ul>
   </aside>
 
-  <header class="topbar">
+  <!-- Обычная шапка -->
+  <header id="main-topbar" class="topbar">
     <button type="button" id="btn-menu" class="icon-btn" aria-label="Меню">☰</button>
     <h1 id="current-view-title">Все списки</h1>
     <div class="topbar-right">
       <button type="button" id="btn-toggle-search" class="icon-btn-sm" aria-label="Поиск">🔍</button>
       <button type="button" id="btn-today-trophy" class="today-badge" title="Выполнено сегодня">🏆 <span id="today-count">0</span></button>
+    </div>
+  </header>
+
+  <!-- Шапка режима множественного выделения -->
+  <header id="selection-topbar" class="topbar selection-bar hidden">
+    <div class="row-compact">
+      <button type="button" id="btn-cancel-select" class="icon-btn">✕</button>
+      <strong>Выбрано: <span id="selected-count">0</span></strong>
+    </div>
+    <div class="topbar-right">
+      <button type="button" id="btn-select-all" class="btn-sm-top">Все</button>
+      <button type="button" id="btn-bulk-restore" class="btn-sm-top success hidden">Восстановить</button>
+      <button type="button" id="btn-bulk-delete" class="btn-sm-top danger">🗑️ Удалить</button>
     </div>
   </header>
 
@@ -96,21 +113,19 @@
         <textarea id="task-text" class="auto-grow" rows="3" placeholder="Введите текст задачи или заметки..." required></textarea>
       </div>
 
+      <!-- Срок / Длительность: по умолчанию "До даты", "Минуты" вторым -->
       <div class="form-group">
         <div class="label-row">
           <label>Срок / Длительность</label>
           <div class="row-compact">
             <div class="mode-switch">
-              <button type="button" class="mode-btn active" data-mode="duration">Минуты</button>
-              <button type="button" class="mode-btn" data-mode="deadline">До даты</button>
+              <button type="button" class="mode-btn active" data-mode="deadline">До даты</button>
+              <button type="button" class="mode-btn" data-mode="duration">Минуты</button>
             </div>
             <button type="button" id="btn-clear-deadline" class="btn-link">Сброс</button>
           </div>
         </div>
-        <div id="duration-input-wrap">
-          <input type="number" id="task-duration" min="1" placeholder="Например: 30 (минут)">
-        </div>
-        <div id="deadline-input-wrap" class="hidden">
+        <div id="deadline-input-wrap">
           <div class="row">
             <div class="col">
               <button type="button" id="btn-pick-end-date" class="picker-btn">📅 Дата срока</button>
@@ -121,10 +136,18 @@
             </div>
           </div>
         </div>
+        <div id="duration-input-wrap" class="hidden">
+          <input type="number" id="task-duration" min="1" placeholder="Например: 30 (минут)">
+        </div>
 
+        <!-- Нередактируемая история: первый дедлайн и дата выполнения -->
         <div id="first-deadline-box" class="first-deadline-info hidden">
           <span>📌 Первый дедлайн:</span>
           <strong id="first-deadline-value"></strong>
+        </div>
+        <div id="completed-history-box" class="first-deadline-info completed-hist hidden">
+          <span>✅ Выполнено:</span>
+          <strong id="completed-history-value"></strong>
         </div>
       </div>
 
@@ -178,16 +201,19 @@
       <div class="settings-card">
         <h3>🔔 Фоновые уведомления (когда PWA закрыто)</h3>
         <p style="font-size:0.78rem; color:var(--text-muted); margin-bottom:8px; line-height:1.35;">
-          Чтобы телефон просыпался при закрытом браузере, укажите секретное имя канала <code>ntfy.sh</code> (подпишитесь на него в приложении ntfy на Android):
+          Укажите секретный топик из приложения <code>ntfy</code> на телефоне (латиницей и цифрами, без пробелов):
         </p>
-        <input type="text" id="setting-ntfy-topic" placeholder="Например: mdtasker_my_secret_123" style="margin-bottom:8px;">
+        <input type="text" id="setting-ntfy-topic" placeholder="Например: mdtasker_alex_7788" style="margin-bottom:8px;">
         <button type="button" id="btn-test-notif" class="btn-outline-full full-width">Проверить уведомление сейчас</button>
       </div>
 
       <div class="settings-card">
         <h3>📁 Хранение в Markdown на телефоне</h3>
         <div class="settings-status" id="settings-folder-status">Статус: папка не выбрана</div>
-        <button type="button" id="btn-select-folder" class="btn-primary full-width">Выбрать / сменить папку</button>
+        <div class="settings-actions-col">
+          <button type="button" id="btn-settings-create-new" class="btn-primary full-width">➕ Создать папку Tasks_Notes (в Documents)</button>
+          <button type="button" id="btn-select-folder" class="btn-outline-full full-width">📂 Выбрать существующую папку</button>
+        </div>
       </div>
 
       <div class="settings-card">
